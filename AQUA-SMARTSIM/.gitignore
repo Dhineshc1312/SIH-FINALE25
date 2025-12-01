@@ -1,0 +1,14 @@
+# Dependencies
+/node_modules
+/venv
+
+# Build artifacts
+/.next
+/out
+
+# Secrets
+.env.local
+.vercel
+
+# OS artifacts
+.DS_Store

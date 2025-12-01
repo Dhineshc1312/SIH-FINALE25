@@ -1,0 +1,11 @@
+# Production dependencies for FastAPI deployment
+fastapi
+uvicorn
+httpx
+motor
+pypdf
+pydantic[email]
+passlib==1.7.4     # <-- PINNED
+bcrypt==3.2.0      # <-- PINNED
+python-multipart
+python-jose[cryptography]

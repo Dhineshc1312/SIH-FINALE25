@@ -1,0 +1,63 @@
+"use client"
+
+import { Card } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
+
+interface ComparisonProps {
+  title: string
+  beforeData: Record<string, number>
+  afterData: Record<string, number>
+  parameters: string[]
+}
+
+export function WaterQualityComparison({ title, beforeData, afterData, parameters }: ComparisonProps) {
+  const calculateReduction = (before: number, after: number) => {
+    return Math.round(((before - after) / before) * 100)
+  }
+
+  return (
+    <div className="space-y-4">
+      <h3 className="text-lg font-semibold text-foreground">{title}</h3>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {parameters.map((param) => {
+          const before = beforeData[param]
+          const after = afterData[param]
+          const reduction = calculateReduction(before, after)
+
+          return (
+            <Card key={param} className="p-4 border-border/50">
+              <div className="mb-3">
+                <p className="font-medium text-foreground">{param}</p>
+                <div className="flex items-center justify-between text-sm mt-2">
+                  <span className="text-muted-foreground">Before: {before.toFixed(1)}</span>
+                  <span className="text-muted-foreground">After: {after.toFixed(1)}</span>
+                </div>
+              </div>
+
+              {/* Progress bar */}
+              <div className="w-full h-2 bg-muted rounded-full overflow-hidden mb-3">
+                <div
+                  className="h-full bg-gradient-to-r from-primary to-accent rounded-full transition-all duration-500"
+                  style={{ width: `${Math.min(reduction, 100)}%` }}
+                />
+              </div>
+
+              {/* Efficiency badge */}
+              <Badge
+                className={`${
+                  reduction >= 80
+                    ? "bg-green-500/20 text-green-700 dark:text-green-400"
+                    : reduction >= 50
+                      ? "bg-yellow-500/20 text-yellow-700 dark:text-yellow-400"
+                      : "bg-orange-500/20 text-orange-700 dark:text-orange-400"
+                }`}
+              >
+                {reduction}% Reduction
+              </Badge>
+            </Card>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

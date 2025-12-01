@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Fine Screening Digital Twin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- Fonts -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600;700&family=Inter:wght@300;400;600&family=Roboto+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <style>
+      :root {
+        --bg-dark: #020617;
+        --bg-panel: #02091a;
+        --bg-panel-alt: #02101f;
+        --accent-blue: #22d3ee;
+        --accent-blue-soft: rgba(34, 211, 238, 0.18);
+        --accent-danger: #fb7185;
+        --text-main: #e0f2fe;
+        --text-muted: #94a3b8;
+        --border: rgba(148, 163, 184, 0.3);
+        --font-display: "Rajdhani", sans-serif;
+        --font-mono: "Roboto Mono", monospace;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+      }
+
+      body {
+        background: radial-gradient(circle at top, #0b1220 0, #020617 55%, #000 100%);
+        color: var(--text-main);
+        font-family: "Inter", sans-serif;
+        overflow: hidden;
+      }
+
+      .sim-layout {
+        width: 100%;
+        height: 100vh;
+        display: grid;
+        grid-template-columns: 340px minmax(0, 1fr) 340px;
+      }
+
+      .sim-sidebar {
+        background: linear-gradient(180deg, var(--bg-panel) 0%, #000 100%);
+        border-right: 1px solid var(--border);
+        padding: 20px 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        overflow-y: auto;
+      }
+
+      .sim-sidebar.right {
+        border-right: none;
+        border-left: 1px solid var(--border);
+      }
+
+      h2 {
+        font-family: var(--font-display);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        font-size: 1.4rem;
+        color: #e0f2fe;
+      }
+
+      h3 {
+        font-family: var(--font-display);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        font-size: 1.1rem;
+        color: #e0f2fe;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.3);
+        padding-bottom: 8px;
+        margin-bottom: 6px;
+      }
+
+      .subtitle {
+        color: var(--text-muted);
+        font-size: 0.86rem;
+      }
+
+      .control-group {
+        margin-top: 8px;
+      }
+
+      .control-label {
+        display: flex;
+        justify-content: space-between;
+        font-size: 0.82rem;
+        color: var(--text-muted);
+        margin-bottom: 4px;
+      }
+
+      .control-val {
+        font-family: var(--font-mono);
+        color: var(--accent-blue);
+        font-size: 0.8rem;
+      }
+
+      input[type="range"] {
+        width: 100%;
+        -webkit-appearance: none;
+        background: transparent;
+      }
+
+      input[type="range"]::-webkit-slider-runnable-track {
+        height: 4px;
+        background: #1e293b;
+        border-radius: 999px;
+      }
+
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        margin-top: -6px;
+        height: 16px;
+        width: 16px;
+        border-radius: 999px;
+        background: var(--accent-blue);
+        box-shadow: 0 0 18px rgba(34, 211, 238, 0.7);
+        cursor: pointer;
+      }
+
+      .flex-gap {
+        display: flex;
+        gap: 10px;
+        margin-top: 12px;
+      }
+
+      .btn {
+        flex: 1;
+        background: var(--accent-blue-soft);
+        border: 1px solid rgba(34, 211, 238, 0.9);
+        color: var(--accent-blue);
+        padding: 9px 12px;
+        border-radius: 6px;
+        font-family: var(--font-display);
+        font-size: 0.78rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        font-weight: 600;
+        cursor: pointer;
+        transition: 0.15s all ease;
+      }
+
+      .btn:hover {
+        background: rgba(34, 211, 238, 0.25);
+        color: #e0f2fe;
+        box-shadow: 0 0 18px rgba(34, 211, 238, 0.45);
+      }
+
+      .btn.secondary {
+        border-color: rgba(148, 163, 184, 0.6);
+        color: #cbd5f5;
+        background: rgba(15, 23, 42, 0.8);
+      }
+
+      .output-box {
+        margin-top: 10px;
+        padding: 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(148, 163, 184, 0.4);
+        background: radial-gradient(circle at top left, rgba(34, 211, 238, 0.06), rgba(15, 23, 42, 0.95));
+        font-size: 0.86rem;
+      }
+
+      .output-row {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 4px;
+      }
+
+      .output-val {
+        font-family: var(--font-mono);
+      }
+
+      .output-row strong {
+        font-weight: 500;
+        color: var(--text-muted);
+      }
+
+      .sim-canvas-container {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        background: radial-gradient(circle at center, #0ea5e9 0, #020617 55%, #000 100%);
+      }
+
+      /* RIGHT SIDEBAR */
+      .chart-wrapper {
+        margin-top: 12px;
+        padding: 10px 10px 14px;
+        border-radius: 10px;
+        border: 1px solid rgba(148, 163, 184, 0.4);
+        background: radial-gradient(circle at top, rgba(34, 211, 238, 0.08), rgba(15, 23, 42, 0.95));
+        height: 260px;
+      }
+
+      .chart-wrapper canvas {
+        width: 100% !important;
+        height: 100% !important;
+      }
+
+      .info-text {
+        margin-top: 14px;
+        font-size: 0.82rem;
+        color: var(--text-muted);
+        line-height: 1.5;
+      }
+
+      .right-buttons {
+        margin-top: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .btn-ghost {
+        background: rgba(15, 23, 42, 0.85);
+        border-radius: 6px;
+        padding: 8px 10px;
+        border: 1px dashed rgba(148, 163, 184, 0.5);
+        cursor: pointer;
+        font-size: 0.78rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: #e2e8f0;
+      }
+
+      .btn-ghost span.icon {
+        font-size: 0.9rem;
+      }
+
+      /* HUD: FPS + FULLSCREEN */
+      .hud {
+        position: fixed;
+        top: 10px;
+        right: 14px;
+        z-index: 50;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-family: var(--font-mono);
+      }
+
+      .hud-fps {
+        padding: 6px 10px;
+        border-radius: 999px;
+        background: radial-gradient(circle at top left, rgba(22, 163, 74, 0.4), rgba(15, 23, 42, 0.9));
+        border: 1px solid rgba(34, 197, 94, 0.8);
+        color: #bbf7d0;
+        font-size: 0.75rem;
+        box-shadow: 0 0 12px rgba(34, 197, 94, 0.5);
+      }
+
+      .hud-fps span.label {
+        opacity: 0.7;
+        margin-right: 4px;
+      }
+
+      .hud-fps span.value {
+        font-weight: 600;
+        color: #4ade80;
+      }
+
+      .hud-btn {
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(148, 163, 184, 0.7);
+        background: radial-gradient(circle at top, rgba(15, 23, 42, 0.95), rgba(15, 23, 42, 0.85));
+        font-size: 0.76rem;
+        color: #e2e8f0;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: 0.15s all ease;
+      }
+
+      .hud-btn:hover {
+        border-color: rgba(34, 211, 238, 0.9);
+        color: #e0f2fe;
+        box-shadow: 0 0 10px rgba(34, 211, 238, 0.4);
+      }
+
+      .hud-btn span.icon {
+        font-size: 0.85rem;
+      }
+
+      @media (max-width: 1024px) {
+        .sim-layout {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto auto auto;
+        }
+
+        .sim-sidebar {
+          border-right: none;
+          border-bottom: 1px solid var(--border);
+          max-height: 260px;
+        }
+
+        .sim-sidebar.right {
+          border-left: none;
+          border-top: 1px solid var(--border);
+          max-height: 280px;
+        }
+
+        .hud {
+          right: 8px;
+          top: 8px;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <!-- HUD -->
+    <div class="hud">
+      <div class="hud-fps">
+        <span class="label">FPS</span>
+        <span id="fps-counter" class="value">--</span>
+      </div>
+      <button class="hud-btn" onclick="toggleFullscreen()">
+        <span class="icon">⤢</span>
+        <span id="fs-label">Fullscreen</span>
+      </button>
+    </div>
+
+    <div class="sim-layout">
+      <!-- LEFT SIDEBAR -->
+      <div class="sim-sidebar">
+        <div>
+          <h2>Fine Screen Unit</h2>
+          <p class="subtitle">AquaSmart Digital Twin · Bernoulli Hydraulics &amp; Headloss</p>
+        </div>
+
+        <div class="control-group">
+          <div class="control-label">
+            <span>Bar Spacing (mm)</span>
+            <span id="val-sc-opening" class="control-val">5</span>
+          </div>
+          <input type="range" id="inp-sc-opening" min="1" max="10" value="5" step="0.5" />
+        </div>
+
+        <div class="control-group">
+          <div class="control-label">
+            <span>Flow Rate (m³/h)</span>
+            <span id="val-sc-flow" class="control-val">100</span>
+          </div>
+          <input type="range" id="inp-sc-flow" min="10" max="200" value="100" step="5" />
+        </div>
+
+        <div class="control-group">
+          <div class="control-label">
+            <span>Screen Angle (°)</span>
+            <span id="val-sc-ang" class="control-val">45</span>
+          </div>
+          <input type="range" id="inp-sc-ang" min="30" max="60" value="45" step="1" />
+        </div>
+
+        <div class="control-group">
+          <div class="control-label">
+            <span>Channel Width (m)</span>
+            <span id="val-sc-width" class="control-val">1.0</span>
+          </div>
+          <input type="range" id="inp-sc-width" min="0.5" max="2.0" value="1.0" step="0.1" />
+        </div>
+
+        <div class="control-group">
+          <div class="control-label">
+            <span>Submerged Height (m)</span>
+            <span id="val-sc-height" class="control-val">0.6</span>
+          </div>
+          <input type="range" id="inp-sc-height" min="0.1" max="1.5" value="0.6" step="0.05" />
+        </div>
+
+        <div class="flex-gap">
+          <button class="btn" onclick="runPhysics()">Update Physics</button>
+          <button class="btn secondary" onclick="resetSim()">Reset</button>
+        </div>
+
+        <div class="output-box">
+          <div class="output-row">
+            <strong>Capture Eff:</strong>
+            <span id="out-sc-eff" class="output-val" style="color: var(--accent-blue)">--%</span>
+          </div>
+          <div class="output-row">
+            <strong>Approach Vel:</strong>
+            <span id="out-sc-vel" class="output-val">-- m/s</span>
+          </div>
+          <div class="output-row">
+            <strong>Headloss (Δh):</strong>
+            <span id="out-sc-head" class="output-val" style="color: #facc15">-- cm</span>
+          </div>
+          <div
+            class="output-row"
+            style="margin-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.5); padding-top: 8px; align-items: flex-start"
+          >
+            <span style="font-size: 0.78rem; color: var(--text-muted)" id="out-sc-status"> Initializing… </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- CENTER: 3D CANVAS -->
+      <div class="sim-canvas-container" id="container-screen"></div>
+
+      <!-- RIGHT SIDEBAR -->
+      <div class="sim-sidebar right">
+        <div>
+          <h3>Hydraulic Performance</h3>
+          <p class="subtitle">Headloss curve vs flow rate across bar rack</p>
+        </div>
+
+        <div class="chart-wrapper">
+          <canvas id="chart-screen"></canvas>
+        </div>
+
+        <div class="info-text">
+          <strong>Process Update:</strong><br />
+          Includes mechanical rake simulation. Solids are trapped on the bar rack, lifted along the screen, and deposited
+          into a collection hopper. Headloss is recomputed from Bernoulli and loss coefficients for each configuration.
+        </div>
+
+        <div class="right-buttons">
+          <button class="btn-ghost" onclick="toggleXRay()">
+            <span class="icon">👁️</span>
+            Toggle X-Ray View
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // -------- GLOBALS --------
+      const DEFAULTS = { opening: 5, flow: 100, angle: 45, width: 1.0, height: 0.6 }
+      let sceneManager = null
+      let performanceChart = null
+
+      // FPS tracking
+      let fpsLastTime = performance.now()
+      let fpsFrames = 0
+
+      class ScreenSimulator {
+        constructor(containerId) {
+          this.container = document.getElementById(containerId)
+          this.width = this.container.clientWidth
+          this.height = this.container.clientHeight
+
+          this.scene = new THREE.Scene()
+          this.camera = new THREE.PerspectiveCamera(50, this.width / this.height, 0.1, 100)
+          this.camera.position.set(3, 2, 5)
+          this.camera.lookAt(0, 0.5, 0)
+
+          this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+          this.renderer.setPixelRatio(window.devicePixelRatio)
+          this.renderer.setSize(this.width, this.height)
+          this.container.appendChild(this.renderer.domElement)
+
+          const ambient = new THREE.AmbientLight(0xffffff, 0.7)
+          const spot = new THREE.SpotLight(0x7dd3fc, 1.1)
+          spot.position.set(5, 10, 5)
+          spot.angle = Math.PI / 4
+          this.scene.add(ambient, spot)
+
+          this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement)
+          this.controls.enableDamping = true
+          this.controls.dampingFactor = 0.07
+
+          this.objects = {}
+          this.screenState = { xray: false, rakeY: 0 }
+          this.particlesData = []
+          this.simParams = { ...DEFAULTS }
+
+          this.initGeometry()
+          this.initParticles()
+
+          window.addEventListener("resize", () => this.resize())
+
+          this.animate = this.animate.bind(this)
+          requestAnimationFrame(this.animate)
+        }
+
+        initGeometry() {
+          this.screenGroup = new THREE.Group()
+          this.scene.add(this.screenGroup)
+
+          const wallMat = new THREE.MeshStandardMaterial({
+            color: 0x1f2937,
+            roughness: 0.9,
+            metalness: 0.1,
+            side: THREE.DoubleSide
+          })
+
+          const floor = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.2, 6.0), wallMat)
+          floor.position.y = -0.1
+          floor.name = "Floor"
+          this.screenGroup.add(floor)
+
+          const wallGeo = new THREE.BoxGeometry(0.2, 2.0, 6.0)
+          const wallL = new THREE.Mesh(wallGeo, wallMat)
+          wallL.position.set(-0.7, 1.0, 0)
+          wallL.name = "WallL"
+          const wallR = new THREE.Mesh(wallGeo, wallMat)
+          wallR.position.set(0.7, 1.0, 0)
+          wallR.name = "WallR"
+          this.screenGroup.add(wallL, wallR)
+
+          this.screenPivot = new THREE.Group()
+          this.screenGroup.add(this.screenPivot)
+
+          const railGeo = new THREE.BoxGeometry(0.1, 3.5, 0.1)
+          const railMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.7 })
+          const r1 = new THREE.Mesh(railGeo, railMat)
+          r1.position.set(-0.45, 1.0, 0)
+          const r2 = new THREE.Mesh(railGeo, railMat)
+          r2.position.set(0.45, 1.0, 0)
+          this.screenPivot.add(r1, r2)
+
+          const motor = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.22, 0.22, 1.2, 24),
+            new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.9, emissive: 0x0284c7, emissiveIntensity: 0.6 })
+          )
+          motor.rotation.z = Math.PI / 2
+          motor.position.set(0, 2.8, 0.2)
+          this.screenPivot.add(motor)
+
+          const rakeGeo = new THREE.BoxGeometry(1.1, 0.15, 0.2)
+          const rakeMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.4 })
+          this.objects.rake = new THREE.Mesh(rakeGeo, rakeMat)
+          this.objects.rake.position.set(0, 0.5, 0.1)
+          this.screenPivot.add(this.objects.rake)
+
+          const hopperGeo = new THREE.BoxGeometry(1.2, 0.8, 0.8)
+          const hopperMat = new THREE.MeshStandardMaterial({ color: 0x020617, metalness: 0.3, roughness: 0.9 })
+          this.objects.hopper = new THREE.Mesh(hopperGeo, hopperMat)
+          this.objects.hopper.position.set(0, 2.2, -0.6)
+          this.objects.hopper.name = "hopper"
+          this.screenPivot.add(this.objects.hopper)
+
+          this.buildScreenBars(DEFAULTS.opening, DEFAULTS.width)
+
+          const waterMat = new THREE.MeshPhysicalMaterial({
+            color: 0x0ea5e9,
+            transmission: 0.9,
+            opacity: 0.75,
+            transparent: true,
+            roughness: 0.12,
+            metalness: 0.1,
+            thickness: 0.8
+          })
+          const wGeo = new THREE.PlaneGeometry(0.9, 2.9)
+          this.objects.waterUp = new THREE.Mesh(wGeo, waterMat)
+          this.objects.waterUp.rotation.x = -Math.PI / 2
+          this.objects.waterUp.position.set(0, 0.6, -1.5)
+          this.objects.waterDown = new THREE.Mesh(wGeo, waterMat)
+          this.objects.waterDown.rotation.x = -Math.PI / 2
+          this.objects.waterDown.position.set(0, 0.6, 1.5)
+          this.screenGroup.add(this.objects.waterUp, this.objects.waterDown)
+        }
+
+        initParticles() {
+          const count = 1500
+          const pGeo = new THREE.BufferGeometry()
+          const pPos = new Float32Array(count * 3)
+          const pCol = new Float32Array(count * 3)
+
+          for (let i = 0; i < count; i++) {
+            this.resetParticle(i, pPos, DEFAULTS.width, DEFAULTS.height)
+            this.particlesData.push({
+              velocity: new THREE.Vector3(),
+              trapped: false,
+              collected: false,
+              sizeMM: 2 + Math.random() * 58
+            })
+            // initial colors
+            pCol[i * 3] = 0.1
+            pCol[i * 3 + 1] = 0.6
+            pCol[i * 3 + 2] = 0.9
+          }
+
+          pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3))
+          pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3))
+
+          this.objects.particles = new THREE.Points(
+            pGeo,
+            new THREE.PointsMaterial({ size: 0.06, vertexColors: true, transparent: true, opacity: 0.95 })
+          )
+
+          this.screenGroup.add(this.objects.particles)
+        }
+
+        resetParticle(i, posArr, width, height) {
+          posArr[i * 3] = (Math.random() - 0.5) * (width - 0.1)
+          posArr[i * 3 + 1] = Math.random() * height
+          posArr[i * 3 + 2] = -3.5 - Math.random() * 1.5
+
+          if (this.particlesData && this.particlesData[i]) {
+            this.particlesData[i].trapped = false
+            this.particlesData[i].collected = false
+          }
+        }
+
+        buildScreenBars(openingMM, widthM) {
+          if (this.objects.bars) this.screenPivot.remove(this.objects.bars)
+
+          const barThickness = 5
+          const pitch = openingMM + barThickness
+          const widthMM = widthM * 1000
+          const count = Math.floor(widthMM / pitch)
+
+          const geo = new THREE.BoxGeometry(0.005, 3.0, 0.02)
+          const mat = new THREE.MeshStandardMaterial({
+            color: 0xe5e7eb,
+            metalness: 0.9,
+            roughness: 0.3,
+            emissive: 0x0ea5e9,
+            emissiveIntensity: 0.1
+          })
+
+          this.objects.bars = new THREE.InstancedMesh(geo, mat, count)
+          const dummy = new THREE.Object3D()
+          const startX = -widthM / 2 + pitch / 1000 / 2
+
+          for (let i = 0; i < count; i++) {
+            dummy.position.set(startX + (i * pitch) / 1000, 1.0, 0)
+            dummy.updateMatrix()
+            this.objects.bars.setMatrixAt(i, dummy.matrix)
+          }
+
+          this.objects.bars.instanceMatrix.needsUpdate = true
+          this.screenPivot.add(this.objects.bars)
+        }
+
+        updateConfig(params) {
+          this.simParams = params
+
+          if (this.currWidth !== params.width || this.currOpening !== params.opening) {
+            this.buildScreenBars(params.opening, params.width)
+
+            const floor = this.screenGroup.getObjectByName("Floor")
+            const wL = this.screenGroup.getObjectByName("WallL")
+            const wR = this.screenGroup.getObjectByName("WallR")
+            if (floor) floor.geometry = new THREE.BoxGeometry(params.width + 0.4, 0.2, 6.0)
+            if (wL) wL.position.x = -(params.width / 2 + 0.1)
+            if (wR) wR.position.x = params.width / 2 + 0.1
+
+            this.objects.waterUp.geometry = new THREE.PlaneGeometry(params.width - 0.1, 2.9)
+            this.objects.waterDown.geometry = new THREE.PlaneGeometry(params.width - 0.1, 2.9)
+
+            this.currWidth = params.width
+            this.currOpening = params.opening
+          }
+
+          const rad = THREE.MathUtils.degToRad(params.angle)
+          this.screenPivot.rotation.x = -rad
+
+          this.objects.waterUp.position.y = params.height + params.dh * 2
+          this.objects.waterDown.position.y = params.height
+        }
+
+        toggleXRay() {
+          this.screenState.xray = !this.screenState.xray
+          const opacity = this.screenState.xray ? 0.3 : 1.0
+          const transparent = this.screenState.xray
+
+          ;["WallL", "WallR", "Floor"].forEach((name) => {
+            const mesh = this.screenGroup.getObjectByName(name)
+            if (mesh) {
+              mesh.material.transparent = transparent
+              mesh.material.opacity = opacity
+              mesh.material.needsUpdate = true
+            }
+          })
+
+          if (this.objects.hopper) {
+            this.objects.hopper.material.transparent = transparent
+            this.objects.hopper.material.opacity = opacity
+            this.objects.hopper.material.needsUpdate = true
+          }
+        }
+
+        resize() {
+          this.width = this.container.clientWidth
+          this.height = this.container.clientHeight
+          this.camera.aspect = this.width / this.height
+          this.camera.updateProjectionMatrix()
+          this.renderer.setSize(this.width, this.height)
+        }
+
+        animate(now) {
+          // FPS calc
+          fpsFrames++
+          const delta = now - fpsLastTime
+          if (delta >= 1000) {
+            const fps = (fpsFrames * 1000) / delta
+            const fpsEl = document.getElementById("fps-counter")
+            if (fpsEl) fpsEl.textContent = fps.toFixed(0)
+            fpsFrames = 0
+            fpsLastTime = now
+          }
+
+          requestAnimationFrame(this.animate.bind(this))
+          if (!this.objects.particles) return
+
+          const positions = this.objects.particles.geometry.attributes.position.array
+          const colors = this.objects.particles.geometry.attributes.color.array
+          const params = this.simParams
+
+          this.screenState.rakeY += 0.015
+          if (this.screenState.rakeY > 2.8) this.screenState.rakeY = -0.5
+          if (this.objects.rake) this.objects.rake.position.y = this.screenState.rakeY
+
+          const flowSpeed = (params.flow / 200) * 0.4 + 0.05
+
+          for (let i = 0; i < this.particlesData.length; i++) {
+            const p = this.particlesData[i]
+
+            if (p.collected) {
+              positions[i * 3 + 2] -= 0.05
+              positions[i * 3 + 1] -= 0.08
+
+              colors[i * 3] = 0.2
+              colors[i * 3 + 1] = 0.2
+              colors[i * 3 + 2] = 0.2
+
+              if (positions[i * 3 + 1] < 1.0) {
+                this.resetParticle(i, positions, params.width, params.height)
+              }
+            } else if (p.trapped) {
+              colors[i * 3] = 0.8
+              colors[i * 3 + 1] = 0.55
+              colors[i * 3 + 2] = 0.2
+
+              if (this.screenState.rakeY < positions[i * 3 + 1] && positions[i * 3 + 1] < this.screenState.rakeY + 0.3) {
+                positions[i * 3 + 1] = this.screenState.rakeY + 0.1 + Math.random() * 0.05
+              }
+
+              if (positions[i * 3 + 1] > 2.4) {
+                p.collected = true
+                p.trapped = false
+              }
+            } else {
+              positions[i * 3 + 2] += flowSpeed
+
+              if (flowSpeed > 0.3) {
+                colors[i * 3] = 0.6
+                colors[i * 3 + 1] = 0.9
+                colors[i * 3 + 2] = 1.0
+              } else {
+                colors[i * 3] = 0.1 + Math.random() * 0.3
+                colors[i * 3 + 1] = 0.4 + Math.random() * 0.3
+                colors[i * 3 + 2] = 0.7 + Math.random() * 0.2
+              }
+
+              if (positions[i * 3 + 2] > 0 && positions[i * 3 + 2] < 0.2) {
+                if (p.sizeMM >= params.opening) {
+                  p.trapped = true
+                  positions[i * 3 + 2] = 0.05 + Math.random() * 0.05
+                } else {
+                  positions[i * 3 + 2] += 0.1
+                }
+              }
+
+              if (positions[i * 3 + 2] > 3.0) {
+                this.resetParticle(i, positions, params.width, params.height)
+              }
+            }
+          }
+
+          this.objects.particles.geometry.attributes.position.needsUpdate = true
+          this.objects.particles.geometry.attributes.color.needsUpdate = true
+
+          this.controls.update()
+          this.renderer.render(this.scene, this.camera)
+        }
+      }
+
+      function runPhysics() {
+        const opening = parseFloat(document.getElementById("inp-sc-opening").value)
+        const flow = parseFloat(document.getElementById("inp-sc-flow").value)
+        const angle = parseFloat(document.getElementById("inp-sc-ang").value)
+        const width = parseFloat(document.getElementById("inp-sc-width").value)
+        const height = parseFloat(document.getElementById("inp-sc-height").value)
+
+        const barThick = 5
+        const Q_sec = flow / 3600
+        const A_proj = width * height
+        const porosity = opening / (opening + barThick)
+        const A_eff = A_proj * porosity
+        const v_through = Q_sec / A_eff
+        const g = 9.81
+        const k = 1.0 + 1 / porosity
+        const dh = (k * v_through * v_through) / (2 * g)
+
+        let eff = Math.max(0, 100 - opening * 1.5)
+        if (v_through > 1.0) eff *= 0.8
+        if (eff > 99) eff = 99
+
+        document.getElementById("out-sc-eff").innerText = eff.toFixed(1) + "%"
+        document.getElementById("out-sc-vel").innerText = v_through.toFixed(2) + " m/s"
+        document.getElementById("out-sc-head").innerText = (dh * 100).toFixed(1) + " cm"
+
+        const statusEl = document.getElementById("out-sc-status")
+        let statusText = ""
+        let statusColor = "#e5e7eb"
+
+        if (opening < 2) {
+          statusText = "• Fine screening mode: very high capture, higher headloss."
+          statusColor = "#22c55e"
+        } else if (opening > 8) {
+          statusText = "• Coarse screening mode: lower capture efficiency, low headloss."
+          statusColor = "#eab308"
+        } else {
+          statusText = "• Optimal bar spacing range for primary fine screening."
+          statusColor = "#e5e7eb"
+        }
+
+        if (v_through > 1.0) {
+          statusText += "\n• WARNING: Through-slot velocity > 1.0 m/s. Risk of carry-over."
+          statusColor = "#fb7185"
+        }
+
+        statusEl.innerText = statusText
+        statusEl.style.color = statusColor
+
+        if (sceneManager) {
+          sceneManager.updateConfig({ opening, flow, angle, width, height, dh })
+        }
+
+        updateChart(flow, A_eff, k, g)
+      }
+
+      function updateChart(currentFlow, A_eff, k, g) {
+        if (!performanceChart) return
+
+        const flowPoints = [0.2, 0.5, 0.8, 1.0, 1.2, 1.5, 2.0].map((f) => currentFlow * f)
+        const headlossPoints = flowPoints.map((q) => {
+          const q_s = q / 3600
+          const v = q_s / A_eff
+          return (k * v * v * 100) / (2 * g)
+        })
+
+        performanceChart.data.labels = flowPoints.map((f) => Math.round(f))
+        performanceChart.data.datasets[0].data = headlossPoints
+        performanceChart.update()
+      }
+
+      function initChart() {
+        const ctx = document.getElementById("chart-screen").getContext("2d")
+        performanceChart = new Chart(ctx, {
+          type: "line",
+          data: {
+            labels: [],
+            datasets: [
+              {
+                label: "Headloss (cm)",
+                borderColor: "#22d3ee",
+                backgroundColor: "rgba(34, 211, 238, 0.12)",
+                data: [],
+                fill: true,
+                tension: 0.35,
+                borderWidth: 2
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: {
+                labels: {
+                  color: "#e5e7eb",
+                  font: { family: "Inter", size: 11 }
+                }
+              }
+            },
+            scales: {
+              y: {
+                grid: { color: "rgba(148, 163, 184, 0.25)" },
+                ticks: { color: "#cbd5f5", font: { size: 10 } },
+                title: { display: true, text: "Headloss (cm)", color: "#94a3b8", font: { size: 11 } }
+              },
+              x: {
+                grid: { color: "rgba(15, 23, 42, 0.9)" },
+                ticks: { color: "#cbd5f5", font: { size: 10 } },
+                title: { display: true, text: "Flow Rate (m³/h)", color: "#94a3b8", font: { size: 11 } }
+              }
+            }
+          }
+        })
+      }
+
+      function resetSim() {
+        document.getElementById("inp-sc-opening").value = DEFAULTS.opening
+        document.getElementById("inp-sc-flow").value = DEFAULTS.flow
+        document.getElementById("inp-sc-ang").value = DEFAULTS.angle
+        document.getElementById("inp-sc-width").value = DEFAULTS.width
+        document.getElementById("inp-sc-height").value = DEFAULTS.height
+
+        document.getElementById("val-sc-opening").innerText = DEFAULTS.opening
+        document.getElementById("val-sc-flow").innerText = DEFAULTS.flow
+        document.getElementById("val-sc-ang").innerText = DEFAULTS.angle
+        document.getElementById("val-sc-width").innerText = DEFAULTS.width
+        document.getElementById("val-sc-height").innerText = DEFAULTS.height
+
+        runPhysics()
+      }
+
+      function toggleXRay() {
+        if (sceneManager) sceneManager.toggleXRay()
+      }
+
+      function toggleFullscreen() {
+        const label = document.getElementById("fs-label")
+        if (!document.fullscreenElement) {
+          const elem = document.documentElement
+          if (elem.requestFullscreen) elem.requestFullscreen()
+          else if (elem.webkitRequestFullscreen) elem.webkitRequestFullscreen()
+          if (label) label.textContent = "Exit Fullscreen"
+        } else {
+          if (document.exitFullscreen) document.exitFullscreen()
+          else if (document.webkitExitFullscreen) document.webkitExitFullscreen()
+          if (label) label.textContent = "Fullscreen"
+        }
+      }
+
+      // INIT
+      setTimeout(() => {
+        sceneManager = new ScreenSimulator("container-screen")
+        initChart()
+        runPhysics()
+
+        ;["inp-sc-opening", "inp-sc-flow", "inp-sc-ang", "inp-sc-width", "inp-sc-height"].forEach((id) => {
+          const input = document.getElementById(id)
+          if (!input) return
+          input.addEventListener("input", (e) => {
+            const valLabel = document.getElementById(id.replace("inp", "val"))
+            if (valLabel) valLabel.innerText = e.target.value
+            runPhysics()
+          })
+        })
+      }, 100)
+    </script>
+  </body>
+</html>

@@ -1,0 +1,641 @@
+@import "tailwindcss";
+/* Removed problematic tw-animate-css import that causes @utility syntax errors */
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  /* Clean & Green Technology Theme - Water-inspired colors */
+  --background: oklch(0.98 0.01 190);
+  --foreground: oklch(0.15 0.02 200);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.15 0.02 200);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.15 0.02 200);
+  --primary: oklch(0.55 0.18 200); /* Ocean blue */
+  --primary-foreground: oklch(0.98 0 0);
+  --secondary: oklch(0.6 0.15 180); /* Teal water */
+  --secondary-foreground: oklch(0.98 0 0);
+  --muted: oklch(0.92 0.01 190);
+  --muted-foreground: oklch(0.45 0.04 190);
+  --accent: oklch(0.62 0.18 150); /* Natural green */
+  --accent-foreground: oklch(1 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.98 0 0);
+  --border: oklch(0.9 0.01 190);
+  --input: oklch(0.96 0.01 190);
+  --ring: oklch(0.55 0.18 200);
+  --chart-1: oklch(0.55 0.18 200);
+  --chart-2: oklch(0.6 0.15 180);
+  --chart-3: oklch(0.62 0.18 150);
+  --chart-4: oklch(0.65 0.12 170);
+  --chart-5: oklch(0.58 0.2 140);
+  --radius: 0.75rem;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+}
+
+.dark {
+  /* Dark Mode with water-inspired colors */
+  --background: oklch(0.08 0.01 200);
+  --foreground: oklch(0.98 0 0);
+  --card: oklch(0.12 0.01 200);
+  --card-foreground: oklch(0.98 0 0);
+  --popover: oklch(0.12 0.01 200);
+  --popover-foreground: oklch(0.98 0 0);
+  --primary: oklch(0.65 0.18 200);
+  --primary-foreground: oklch(0.12 0.01 200);
+  --secondary: oklch(0.7 0.15 180);
+  --secondary-foreground: oklch(0.08 0.01 200);
+  --muted: oklch(0.25 0.01 200);
+  --muted-foreground: oklch(0.65 0 0);
+  --accent: oklch(0.7 0.18 150);
+  --accent-foreground: oklch(0.08 0.01 200);
+  --destructive: oklch(0.396 0.141 25.723);
+  --destructive-foreground: oklch(0.637 0.237 25.331);
+  --border: oklch(0.2 0.01 200);
+  --input: oklch(0.15 0.01 200);
+  --ring: oklch(0.65 0.18 200);
+  --chart-1: oklch(0.65 0.18 200);
+  --chart-2: oklch(0.7 0.15 180);
+  --chart-3: oklch(0.7 0.18 150);
+  --chart-4: oklch(0.75 0.12 170);
+  --chart-5: oklch(0.68 0.2 140);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(0.269 0 0);
+  --sidebar-ring: oklch(0.439 0 0);
+}
+
+@theme inline {
+  /* Updated font system with Inter for body and Poppins for headings */
+  --font-inter: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-poppins: "Poppins", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter);
+  --font-heading: var(--font-poppins);
+  --font-mono: ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground transition-colors duration-200;
+    /* Setting base font properties for optimal readability */
+    font-size: 16px;
+    line-height: 1.6;
+    letter-spacing: -0.01em;
+  }
+
+  /* Comprehensive typography system with professional hierarchy */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-poppins);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    margin-bottom: 0.75em;
+  }
+
+  h1 {
+    font-size: clamp(2.5rem, 5vw, 3.5rem);
+    font-weight: 700;
+    line-height: 1.1;
+  }
+
+  h2 {
+    font-size: clamp(2rem, 4vw, 2.75rem);
+    font-weight: 700;
+  }
+
+  h3 {
+    font-size: clamp(1.5rem, 3vw, 2rem);
+    font-weight: 600;
+  }
+
+  h4 {
+    font-size: clamp(1.25rem, 2.5vw, 1.5rem);
+    font-weight: 600;
+  }
+
+  h5 {
+    font-size: clamp(1.125rem, 2vw, 1.25rem);
+    font-weight: 600;
+  }
+
+  h6 {
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  p {
+    margin-bottom: 1em;
+    line-height: 1.7;
+  }
+
+  /* Improved text styles for technical content */
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .text-pretty {
+    text-wrap: pretty;
+  }
+
+  /* Enhanced readability for long-form content */
+  article p,
+  .prose p {
+    max-width: 70ch;
+  }
+
+  /* Technical/monospace content */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+  }
+
+  /* UI elements - slightly tighter spacing */
+  button,
+  input,
+  select,
+  textarea,
+  label {
+    font-family: var(--font-inter);
+    letter-spacing: 0.01em;
+  }
+
+  /* Emphasized text */
+  strong,
+  b {
+    font-weight: 600;
+  }
+
+  /* Small text - maintain readability */
+  small,
+  .text-sm {
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  /* Extra small text */
+  .text-xs {
+    font-size: 0.75rem;
+    line-height: 1.4;
+  }
+
+  /* Large display text */
+  .text-lg {
+    font-size: 1.125rem;
+    line-height: 1.6;
+  }
+
+  .text-xl {
+    font-size: 1.25rem;
+    line-height: 1.5;
+  }
+
+  /* Stats and numbers - use heading font for emphasis */
+  .stat-number,
+  .metric-value {
+    font-family: var(--font-poppins);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+  }
+}
+
+@layer components {
+  button:not(:disabled):hover {
+    @apply cursor-pointer;
+  }
+
+  /* Water-themed gradient with blue-green flow */
+  .gradient-line {
+    background: linear-gradient(90deg, #0ea5e9 0%, #06b6d4 25%, #14b8a6 50%, #10b981 75%, #22c55e 100%);
+  }
+
+  .glass-effect {
+    @apply bg-card/80 backdrop-blur-md border border-border;
+  }
+
+  /* Water flow animations for wastewater treatment */
+  .water-flow {
+    animation: water-flow 3s ease-in-out infinite;
+  }
+
+  @keyframes water-flow {
+    0%,
+    100% {
+      transform: translateY(0);
+      opacity: 0.6;
+    }
+    50% {
+      transform: translateY(-10px);
+      opacity: 1;
+    }
+  }
+
+  .ripple-effect {
+    animation: ripple 2s cubic-bezier(0, 0.2, 0.8, 1) infinite;
+  }
+
+  @keyframes ripple {
+    0% {
+      transform: scale(1);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1.5);
+      opacity: 0;
+    }
+  }
+
+  .flow-animation {
+    animation: flow 4s linear infinite;
+  }
+
+  @keyframes flow {
+    0% {
+      background-position: 0% 50%;
+    }
+    100% {
+      background-position: 100% 50%;
+    }
+  }
+
+  .treatment-pulse {
+    animation: treatment-pulse 2s ease-in-out infinite;
+  }
+
+  @keyframes treatment-pulse {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 rgba(6, 182, 212, 0.7);
+    }
+    50% {
+      box-shadow: 0 0 0 15px rgba(6, 182, 212, 0);
+    }
+  }
+
+  .bubble-rise {
+    animation: bubble-rise 3s ease-in-out infinite;
+  }
+
+  @keyframes bubble-rise {
+    0% {
+      transform: translateY(0) scale(1);
+      opacity: 0.8;
+    }
+    100% {
+      transform: translateY(-50px) scale(0.5);
+      opacity: 0;
+    }
+  }
+
+  .pulse-glow {
+    animation: pulse-glow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+
+  @keyframes pulse-glow {
+    0%,
+    100% {
+      opacity: 1;
+      box-shadow: 0 0 0 0 rgba(6, 182, 212, 0.7);
+    }
+    50% {
+      opacity: 0.8;
+      box-shadow: 0 0 0 10px rgba(6, 182, 212, 0);
+    }
+  }
+
+  .shimmer {
+    background: linear-gradient(90deg, transparent 0%, rgba(6, 182, 212, 0.2) 50%, transparent 100%);
+    background-size: 200% 100%;
+    animation: shimmer 2s infinite;
+  }
+
+  @keyframes shimmer {
+    0% {
+      background-position: -200% 0;
+    }
+    100% {
+      background-position: 200% 0;
+    }
+  }
+
+  .slide-in-right {
+    animation: slide-in-right 0.3s ease-out;
+  }
+
+  @keyframes slide-in-right {
+    from {
+      transform: translateX(100%);
+      opacity: 0;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+
+  .fade-in-up {
+    animation: fade-in-up 0.5s ease-out;
+  }
+
+  @keyframes fade-in-up {
+    from {
+      transform: translateY(20px);
+      opacity: 0;
+    }
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+
+  /* Circular water treatment flow visualization */
+  /* Removed animation to make circular flow static */
+  .circular-flow {
+    /* animation: rotate-circular 10s linear infinite; */
+  }
+
+  @keyframes rotate-circular {
+    0% {
+      transform: rotate(0deg);
+    }
+    100% {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* Adding comprehensive water animations */
+
+  /* Water droplet falling animation */
+  .water-droplet {
+    animation: droplet-fall 3s ease-in infinite;
+  }
+
+  @keyframes droplet-fall {
+    0% {
+      transform: translateY(-100vh) scale(0);
+      opacity: 0;
+    }
+    10% {
+      opacity: 1;
+    }
+    90% {
+      opacity: 1;
+    }
+    100% {
+      transform: translateY(100vh) scale(1);
+      opacity: 0;
+    }
+  }
+
+  /* Wave animation for water surface */
+  .wave-animation {
+    animation: wave 8s cubic-bezier(0.36, 0.45, 0.63, 0.53) infinite;
+    transform: translate3d(0, 0, 0);
+  }
+
+  @keyframes wave {
+    0% {
+      transform: translateX(0) translateY(0);
+    }
+    50% {
+      transform: translateX(-25%) translateY(-10px);
+    }
+    100% {
+      transform: translateX(-50%) translateY(0);
+    }
+  }
+
+  .animation-delay-1000 {
+    animation-delay: 1s;
+  }
+
+  .animation-delay-2000 {
+    animation-delay: 2s;
+  }
+
+  /* Liquid fill animation */
+  .liquid-fill {
+    animation: liquid-fill 3s ease-out forwards;
+  }
+
+  @keyframes liquid-fill {
+    0% {
+      height: 0%;
+    }
+    100% {
+      height: 100%;
+    }
+  }
+
+  /* Water splash effect */
+  .water-splash {
+    animation: splash 0.6s cubic-bezier(0.36, 0, 0.66, -0.56) forwards;
+  }
+
+  @keyframes splash {
+    0% {
+      transform: scale(0) translateY(0);
+      opacity: 1;
+    }
+    50% {
+      transform: scale(1.2) translateY(-20px);
+      opacity: 0.8;
+    }
+    100% {
+      transform: scale(1.5) translateY(-40px);
+      opacity: 0;
+    }
+  }
+
+  /* Flowing water effect */
+  .water-stream {
+    background: linear-gradient(
+      180deg,
+      rgba(6, 182, 212, 0.3) 0%,
+      rgba(20, 184, 166, 0.2) 50%,
+      rgba(16, 185, 129, 0.1) 100%
+    );
+    background-size: 100% 200%;
+    animation: stream-flow 3s linear infinite;
+  }
+
+  @keyframes stream-flow {
+    0% {
+      background-position: 0% 0%;
+    }
+    100% {
+      background-position: 0% 100%;
+    }
+  }
+
+  /* Ripple on hover effect */
+  .ripple-hover {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .ripple-hover::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 0;
+    height: 0;
+    border-radius: 50%;
+    background: rgba(6, 182, 212, 0.3);
+    transform: translate(-50%, -50%);
+    transition: width 0.6s, height 0.6s;
+  }
+
+  .ripple-hover:hover::before {
+    width: 300px;
+    height: 300px;
+  }
+
+  /* Bubble float animation */
+  .bubble-float {
+    animation: bubble-float 4s ease-in-out infinite;
+  }
+
+  @keyframes bubble-float {
+    0%,
+    100% {
+      transform: translateY(0) translateX(0);
+    }
+    25% {
+      transform: translateY(-20px) translateX(10px);
+    }
+    50% {
+      transform: translateY(-40px) translateX(-10px);
+    }
+    75% {
+      transform: translateY(-20px) translateX(5px);
+    }
+  }
+
+  /* Water particle effect */
+  .water-particle {
+    animation: particle-float 5s ease-in-out infinite;
+  }
+
+  @keyframes particle-float {
+    0%,
+    100% {
+      transform: translate(0, 0) scale(1);
+      opacity: 0;
+    }
+    10% {
+      opacity: 1;
+    }
+    50% {
+      transform: translate(30px, -50px) scale(1.2);
+      opacity: 0.8;
+    }
+    90% {
+      opacity: 1;
+    }
+    100% {
+      transform: translate(0, -100px) scale(0.8);
+      opacity: 0;
+    }
+  }
+
+  /* Animated water gradient */
+  .water-gradient-animated {
+    background: linear-gradient(45deg, #0ea5e9, #06b6d4, #14b8a6, #10b981);
+    background-size: 400% 400%;
+    animation: gradient-wave 8s ease infinite;
+  }
+
+  @keyframes gradient-wave {
+    0% {
+      background-position: 0% 50%;
+    }
+    50% {
+      background-position: 100% 50%;
+    }
+    100% {
+      background-position: 0% 50%;
+    }
+  }
+
+  /* Droplet impact ripple */
+  .droplet-ripple {
+    animation: droplet-ripple 1.5s cubic-bezier(0, 0.2, 0.8, 1) infinite;
+  }
+
+  @keyframes droplet-ripple {
+    0% {
+      transform: scale(0.8);
+      opacity: 1;
+      box-shadow: 0 0 0 0 rgba(6, 182, 212, 0.7);
+    }
+    50% {
+      transform: scale(1);
+      opacity: 0.5;
+      box-shadow: 0 0 0 20px rgba(6, 182, 212, 0);
+    }
+    100% {
+      transform: scale(0.8);
+      opacity: 1;
+      box-shadow: 0 0 0 0 rgba(6, 182, 212, 0);
+    }
+  }
+}

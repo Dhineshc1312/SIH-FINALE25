@@ -1,0 +1,28 @@
+{
+  "builds": [
+    {
+      "src": "server/index.py",
+      "use": "@vercel/python",
+      "config": {
+        "maxLambdaSize": "15mb"
+      }
+    },
+    {
+      "src": "package.json",
+      "use": "@vercel/next"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/api/(.*)",
+      "dest": "server/index.py"
+    },
+    {
+      "src": "/(.*)",
+      "dest": "$1"
+    }
+  ],
+  "installCommand": "pnpm install", 
+  "buildCommand": "pnpm build",
+  "outputDirectory": ".next"
+}
