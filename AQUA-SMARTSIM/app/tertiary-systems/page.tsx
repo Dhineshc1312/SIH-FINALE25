@@ -7,20 +7,28 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { ProcessSimulator } from "@/components/process-simulator"
 import { DataVisualization } from "@/components/data-visualization"
+import { ProgressIndicator } from "@/components/progress-indicator"
 import { AlertStatusBadge } from "@/components/alert-status-badge"
 import { TertiaryInfluentDialog } from "@/components/tertiary-influent-dialog"
 import { TertiaryAdvancedSettingsDialog } from "@/components/tertiary-advanced-settings-dialog"
-import { validateStage } from "@/lib/api-client"
-import { Loader2, Activity, Zap, Droplets, TrendingDown, ShieldCheck, Lightbulb, CheckCircle2 } from "lucide-react"
+import { validateStage, runOptimization } from "@/lib/api-client"
+import { Loader2, Activity, Zap, Droplets, TrendingDown, ShieldCheck, Lightbulb, CheckCircle2, ArrowRight } from "lucide-react"
 import { toast } from "sonner"
 import { MembraneFiltrationDigitalTwinDialog } from "@/components/membrane-filtration-digital-twin-dialog"
 import { NutrientRemovalDigitalTwinDialog } from "@/components/nutrient-removal-digital-twin-dialog"
 import { UVDisinfectionDigitalTwinDialog } from "@/components/uv-disinfection-digital-twin-dialog"
 import { AOPDigitalTwinDialog } from "@/components/aop-digital-twin-dialog"
+import { useRouter } from "next/navigation"
 
 export default function TertiarySystemsPage() {
+  const router = useRouter()
   const [isLoading, setIsLoading] = useState(false)
   const [simulationResults, setSimulationResults] = useState<any>(null) // Store backend results
+
+  // --- AI Optimizer State ---
+  const [lastTertiaryPayload, setLastTertiaryPayload] = useState<any | null>(null)
+  const [optimizationMode, setOptimizationMode] = useState<"balanced" | "energy" | "efficiency">("balanced")
+  const [isOptimizing, setIsOptimizing] = useState(false)
 
   const [membraneFiltrationData, setMembraneFiltrationData] = useState([
     { hour: "0", turbidity: 15, pathogen: 98 },
@@ -139,6 +147,7 @@ export default function TertiarySystemsPage() {
         uv_dose: getValue(uvParams, "UV Dose"),
         lamp_power: getValue(uvParams, "Lamp Power"),
         uv_contact_time: getValue(uvParams, "Contact Time"),
+        uvt_pct: getValue(uvParams, "UV Transmittance"),
 
         // AOP
         ozone_dose_mgL: getValue(advancedOxidationParams, "Ozone Dose"),
@@ -147,6 +156,7 @@ export default function TertiarySystemsPage() {
         contact_time_AOP_min: getValue(advancedOxidationParams, "Contact Time"),
       }
 
+      setLastTertiaryPayload(payload)
       console.log("Sending payload:", payload)
 
       const result = await validateStage('tertiary', payload)
@@ -154,14 +164,13 @@ export default function TertiarySystemsPage() {
       if (result.status === "success") {
         console.log("Backend Result:", result.data)
         const outputs = result.data.outputs || {}
-        const recs = result.data.recommendations || {}
         
         // Store full result with recommendations
         setSimulationResults(result.data)
 
         // --- Update UI with Real Results ---
         
-        // 1. Membrane Turbidity (Use backend prediction)
+        // 1. Membrane Turbidity
         if (outputs.turbidity_after_membrane_NTU) {
             const finalTurbidity = outputs.turbidity_after_membrane_NTU
             const initialTurbidity = payload.turbidity_in_NTU
@@ -175,23 +184,21 @@ export default function TertiarySystemsPage() {
         
         // 2. Nutrient Removal Charts
         if (outputs.TN_final_mgL) {
-            const initialTN = 100; // Using relative percentage for chart
+            const initialTN = 100; 
             const finalTN = outputs.TN_final_mgL; 
-            const tnRemoval = (1 - (finalTN/initialTN)) * 100; // Approximate drop
+            const tnRemoval = (1 - (finalTN/initialTN)) * 100; 
             
             setNutrientRemovalData([
                 { time: "0", nitrogen: 100, phosphorus: 100 },
                 { time: "20", nitrogen: 100 - (tnRemoval * 0.3), phosphorus: 100 },
                 { time: "40", nitrogen: 100 - (tnRemoval * 0.6), phosphorus: 100 },
                 { time: "60", nitrogen: 100 - (tnRemoval * 0.9), phosphorus: 100 },
-                { time: "80", nitrogen: 100 - tnRemoval, phosphorus: 100 }, // simplified
+                { time: "80", nitrogen: 100 - tnRemoval, phosphorus: 100 }, 
             ])
         }
         
         // 3. AOP Micropollutant Removal
         if (outputs.micropollutant_final_ugL) {
-             const initialMicro = payload.micropollutant_in_ugL
-             const finalMicro = outputs.micropollutant_final_ugL
              const removalPct = outputs.micropollutant_removal_AOP_pct || 0
              
              setAdvancedOxidationData([
@@ -215,10 +222,119 @@ export default function TertiarySystemsPage() {
     }
   }
 
+  // --- Optimization Handler (Tertiary) ---
+  const handleOptimizeTertiary = async () => {
+    if (!lastTertiaryPayload) {
+      toast.error("Run the tertiary simulation first so we can capture current settings.")
+      return
+    }
+
+    setIsOptimizing(true)
+    try {
+      // Correctly map simulation payload keys to optimizer keys
+      const current_config = {
+        Q_ter_mld: lastTertiaryPayload.Q_ter_mld,
+        temp_C: lastTertiaryPayload.temp_C,
+        pH_bulk: lastTertiaryPayload.pH_bulk,
+        TSS_after_bio_mgL: lastTertiaryPayload.TSS_after_bio_mgL,
+        turbidity_in_NTU: lastTertiaryPayload.turbidity_in_NTU,
+        BOD_in_ter_mgL: lastTertiaryPayload.BOD_in_ter_mgL,
+        COD_in_ter_mgL: lastTertiaryPayload.COD_in_ter_mgL,
+        NH4_in_ter_mgL: lastTertiaryPayload.NH4_in_ter_mgL,
+        NO3_in_ter_mgL: lastTertiaryPayload.NO3_in_ter_mgL,
+        TP_in_ter_mgL: lastTertiaryPayload.TP_in_ter_mgL,
+        Ecoli_in_CFU_100mL: lastTertiaryPayload.Ecoli_in_CFU_100mL,
+        micropollutant_in_ugL: lastTertiaryPayload.micropollutant_in_ugL,
+
+        // Mapped Parameters
+        membrane_pore_size_um: lastTertiaryPayload.membrane_pore_size_um,
+        filtration_pressure_bar: lastTertiaryPayload.filtration_pressure_bar,
+        membrane_area_m2: lastTertiaryPayload.membrane_area_m2,
+        flux_LMH: lastTertiaryPayload.flux_LMH,
+        
+        DO_ter_mgL: lastTertiaryPayload.DO_ter_mgL,
+        SRT_ter_days: lastTertiaryPayload.nutrient_srt, // Map nutrient_srt to SRT_ter_days
+        pH_ter: lastTertiaryPayload.ph_nutrient,        // Map ph_nutrient to pH_ter
+        carbon_dose_mgL: lastTertiaryPayload.carbon_dose_mgL,
+        mixing_speed_rpm: lastTertiaryPayload.mixing_speed_rpm,
+        anoxic_time_min: lastTertiaryPayload.anoxic_contact_time, // Map
+        coagulant_dose_mgL: lastTertiaryPayload.coagulant_dose_mgL,
+        mixing_intensity_s_1: lastTertiaryPayload.mixing_intensity_s_1,
+
+        UV_dose_mJcm2: lastTertiaryPayload.uv_dose,         // Map
+        lamp_power_W: lastTertiaryPayload.lamp_power,       // Map
+        UV_contact_time_s: lastTertiaryPayload.uv_contact_time, // Map
+        UVT_pct: lastTertiaryPayload.uvt_pct || 90.0,       // Map
+
+        ozone_dose_mgL: lastTertiaryPayload.ozone_dose_mgL,
+        H2O2_mgL: lastTertiaryPayload.h2o2_concentration,   // Map
+        temp_AOP_C: lastTertiaryPayload.reaction_temperature, // Map
+        contact_time_AOP_min: lastTertiaryPayload.contact_time_AOP_min,
+      }
+
+      const optimizePayload = {
+        request_json: {
+          mode: optimizationMode,
+          n_samples: 80,
+          top_k: 3,
+          current_config,
+        },
+      }
+
+      const optimizeResult = await runOptimization(
+        "tertiary",
+        current_config,
+        optimizationMode
+      )
+
+      if (optimizeResult.status === "success" && optimizeResult.data) {
+        
+        let candidates = optimizeResult.data.candidates || optimizeResult.data;
+        if(optimizeResult.data.data && optimizeResult.data.data.candidates) {
+            candidates = optimizeResult.data.data.candidates;
+        }
+
+        if (Array.isArray(candidates) && candidates.length > 0) {
+            if (typeof window !== "undefined") {
+                // 1. Set the source flag for AI Optimizer page
+                localStorage.setItem("optimization_source", "tertiary");
+                
+                // 2. Set the specific result data
+                localStorage.setItem("tertiary_optimize_result", JSON.stringify(optimizeResult.data));
+                localStorage.setItem("tertiary_optimize_request", JSON.stringify(optimizePayload));
+                
+                toast.success(`Found ${candidates.length} optimized tertiary configurations! Redirecting...`);
+                
+                setTimeout(() => {
+                    router.push("/ai-optimizer")
+                }, 500);
+            }
+        } else {
+            console.warn("Optimizer returned 0 candidates:", optimizeResult.data);
+            toast.error(
+                "AI could not find feasible tertiary configurations. Try adjusting pressures or doses.",
+                { duration: 5000 }
+            );
+        }
+      } else {
+        console.error("Optimization result status:", optimizeResult.status);
+        toast.error(optimizeResult.message || "Failed to run tertiary optimization.");
+      }
+
+    } catch (error) {
+      console.error("Optimization failed:", error)
+      toast.error("Failed to connect to AI Optimizer.")
+    } finally {
+      setIsOptimizing(false)
+    }
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-background via-card/20 to-background">
       <Header />
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <ProgressIndicator stages={treatmentStages} currentStageId="tertiary" />
+
         {/* Hero Section */}
         <Card className="glass-effect p-8 border-border/50 mb-12 overflow-hidden">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
@@ -234,7 +350,6 @@ export default function TertiarySystemsPage() {
               <div className="flex gap-4">
                 <div className="text-center">
                   <div className="text-3xl font-bold text-accent">
-                    {/* Fixed optional chaining for outputs */}
                     {simulationResults?.outputs?.overall_pathogen_removal_pct 
                       ? `${simulationResults.outputs.overall_pathogen_removal_pct.toFixed(2)}%` 
                       : "99.9%"}
@@ -243,7 +358,6 @@ export default function TertiarySystemsPage() {
                 </div>
                 <div className="text-center">
                   <div className="text-3xl font-bold text-accent">
-                    {/* Fixed optional chaining for outputs */}
                     {simulationResults?.outputs?.turbidity_final_NTU 
                       ? `${simulationResults.outputs.turbidity_final_NTU.toFixed(2)}` 
                       : "0.5"}
@@ -252,7 +366,6 @@ export default function TertiarySystemsPage() {
                 </div>
                 <div className="text-center">
                   <div className="text-3xl font-bold text-accent">
-                    {/* Fixed optional chaining for outputs */}
                     {simulationResults?.outputs?.tertiary_total_energy_kwh_day 
                       ? `${Math.round(simulationResults.outputs.tertiary_total_energy_kwh_day)}` 
                       : "—"}
@@ -362,10 +475,10 @@ export default function TertiarySystemsPage() {
               </h3>
               
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                
                 <div className="bg-card/50 p-4 rounded-lg border border-border/50">
                   <div className="text-sm text-muted-foreground mb-1">Final Turbidity</div>
                   <div className="text-2xl font-bold text-foreground">
-                    {/* Fixed optional chaining for outputs */}
                     {simulationResults.outputs?.turbidity_final_NTU?.toFixed(2)} NTU
                   </div>
                   <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
@@ -376,7 +489,6 @@ export default function TertiarySystemsPage() {
                 <div className="bg-card/50 p-4 rounded-lg border border-border/50">
                   <div className="text-sm text-muted-foreground mb-1">Pathogen Removal</div>
                   <div className="text-2xl font-bold text-foreground">
-                    {/* Fixed optional chaining + precision to 2 decimals */}
                     {simulationResults.outputs?.overall_pathogen_removal_pct?.toFixed(2)}%
                   </div>
                   <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
@@ -387,7 +499,6 @@ export default function TertiarySystemsPage() {
                 <div className="bg-card/50 p-4 rounded-lg border border-border/50">
                   <div className="text-sm text-muted-foreground mb-1">Total Energy</div>
                   <div className="text-2xl font-bold text-yellow-500 flex items-center gap-1">
-                    {/* Fixed optional chaining for outputs */}
                     {simulationResults.outputs?.tertiary_total_energy_kwh_day?.toFixed(1)} <Zap className="w-4 h-4"/>
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">kWh / day</div>
@@ -396,7 +507,6 @@ export default function TertiarySystemsPage() {
                 <div className="bg-card/50 p-4 rounded-lg border border-border/50">
                   <div className="text-sm text-muted-foreground mb-1">Final COD</div>
                   <div className="text-2xl font-bold text-secondary">
-                    {/* Fixed optional chaining for outputs */}
                     {simulationResults.outputs?.COD_final_ter_mgL?.toFixed(1)} <span className="text-sm font-normal">mg/L</span>
                   </div>
                   <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
@@ -407,7 +517,6 @@ export default function TertiarySystemsPage() {
                 <div className="bg-card/50 p-4 rounded-lg border border-border/50">
                   <div className="text-sm text-muted-foreground mb-1">Final BOD</div>
                   <div className="text-2xl font-bold text-secondary">
-                    {/* Fixed optional chaining for outputs */}
                     {simulationResults.outputs?.BOD_final_ter_mgL?.toFixed(1)} <span className="text-sm font-normal">mg/L</span>
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">Effluent Quality</div>
@@ -415,6 +524,55 @@ export default function TertiarySystemsPage() {
               </div>
             </Card>
           </div>
+        )}
+
+        {/* --- AI OPTIMIZER HANDOFF SECTION --- */}
+        {simulationResults && (
+          <Card className="glass-effect p-6 border-dashed border-accent/60 bg-accent/5 mb-12">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold mb-1 flex items-center gap-2">
+                  <Lightbulb className="w-5 h-5 text-accent" />
+                  Further Optimization with AI Optimizer
+                </h3>
+                <p className="text-sm text-muted-foreground">
+                  Use the current tertiary treatment configuration as a starting point and let the{" "}
+                  <span className="font-medium">AI Optimizer</span> search for{" "}
+                  <span className="font-medium">balanced / energy / efficiency</span> optimal settings.
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                <select
+                  value={optimizationMode}
+                  onChange={(e) =>
+                    setOptimizationMode(e.target.value as "balanced" | "energy" | "efficiency")
+                  }
+                  className="text-sm rounded-md border border-border bg-background px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
+                >
+                  <option value="balanced">Balanced (default)</option>
+                  <option value="energy">Energy Optimized</option>
+                  <option value="efficiency">Max Efficiency</option>
+                </select>
+
+                <div className="flex gap-2">
+                  <Button
+                    onClick={handleOptimizeTertiary}
+                    disabled={isOptimizing || !lastTertiaryPayload}
+                    className="whitespace-nowrap"
+                  >
+                    {isOptimizing ? "Sending..." : "Send to AI Optimizer"}
+                  </Button>
+
+                  <Button asChild variant="outline" className="whitespace-nowrap">
+                    <Link href="/ai-optimizer">
+                      Open AI Optimizer
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </Card>
         )}
 
         {/* Membrane Filtration */}
@@ -429,103 +587,102 @@ export default function TertiarySystemsPage() {
             />
           </div>
 
-          {/* Updated to have fixed height for rendering */}
           <Card className="glass-effect p-6 border-border/50 bg-gradient-to-br from-accent/5 to-tertiary/5">
-    <div className="flex items-start justify-between mb-4">
-        <div>
-            <h3 className="text-lg font-semibold mb-2 text-accent">💧 Membrane Filtration Digital Twin</h3>
-            <p className="text-sm text-muted-foreground">
-                Simulation of Microfiltration (MF) or Ultrafiltration (UF) for advanced solids and pathogen removal.
-            </p>
-        </div>
-    </div>
-
-    <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-4 text-sm">
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Separation Mechanism</div>
-                <div className="font-semibold text-primary">Physical Sieving</div>
+            <div className="flex items-start justify-between mb-4">
+                <div>
+                    <h3 className="text-lg font-semibold mb-2 text-accent">💧 Membrane Filtration Digital Twin</h3>
+                    <p className="text-sm text-muted-foreground">
+                        Simulation of Microfiltration (MF) or Ultrafiltration (UF) for advanced solids and pathogen removal.
+                    </p>
+                </div>
             </div>
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Key Metric</div>
-                <div className="font-semibold text-primary">Transmembrane Pressure (TMP)</div>
-            </div>
-        </div>
 
-        <div className="bg-background/50 rounded-lg p-4 space-y-2">
-            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
-            <ul className="text-sm space-y-1 text-muted-foreground">
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Real-time visualization of **Fouling Layer** formation on membrane surface
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Dynamic calculation of **Flux Decline** and **TMP increase**
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Optimization modeling for **Chemical Cleaning Frequency**
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Interactive controls for **Backwash Duration** and **Operating Flow Rate**
-                </li>
-            </ul>
-        </div>
-        <MembraneFiltrationDigitalTwinDialog />
-    </div>
-</Card>
+            <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Separation Mechanism</div>
+                        <div className="font-semibold text-primary">Physical Sieving</div>
+                    </div>
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Key Metric</div>
+                        <div className="font-semibold text-primary">Transmembrane Pressure (TMP)</div>
+                    </div>
+                </div>
+
+                <div className="bg-background/50 rounded-lg p-4 space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
+                    <ul className="text-sm space-y-1 text-muted-foreground">
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Real-time visualization of **Fouling Layer** formation on membrane surface
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Dynamic calculation of **Flux Decline** and **TMP increase**
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Optimization modeling for **Chemical Cleaning Frequency**
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Interactive controls for **Backwash Duration** and **Operating Flow Rate**
+                        </li>
+                    </ul>
+                </div>
+                <MembraneFiltrationDigitalTwinDialog />
+            </div>
+        </Card>
         </div>
 
         {/* Nutrient Removal */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
           <Card className="glass-effect p-6 border-border/50 bg-gradient-to-br from-primary/5 to-accent/5">
-    <div className="flex items-start justify-between mb-4">
-        <div>
-            <h3 className="text-lg font-semibold mb-2 text-primary">♻️ Nutrient Removal (BNR) Digital Twin</h3>
-            <p className="text-sm text-muted-foreground">
-                Simulation of **Biological Nutrient Removal (BNR)** processes, modeling alternating Anaerobic/Anoxic/Aerobic zones.
-            </p>
-        </div>
-    </div>
-
-    <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-4 text-sm">
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Target Compounds</div>
-                <div className="font-semibold text-accent">Nitrogen & Phosphorus</div>
+            <div className="flex items-start justify-between mb-4">
+                <div>
+                    <h3 className="text-lg font-semibold mb-2 text-primary">♻️ Nutrient Removal (BNR) Digital Twin</h3>
+                    <p className="text-sm text-muted-foreground">
+                        Simulation of **Biological Nutrient Removal (BNR)** processes, modeling alternating Anaerobic/Anoxic/Aerobic zones.
+                    </p>
+                </div>
             </div>
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Key Organisms</div>
-                <div className="font-semibold text-accent">PAOs & AOB/NOB</div>
-            </div>
-        </div>
 
-        <div className="bg-background/50 rounded-lg p-4 space-y-2">
-            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
-            <ul className="text-sm space-y-1 text-muted-foreground">
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Modeling of **Internal Recycle** rates for Nitrogen control
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Simulation of **Phosphate Release/Uptake** by PAOs (Phosphorus Accumulating Organisms)
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Dynamic tracking of concentrations in each zone
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Interactive controls for **Anaerobic/Anoxic Zone Volume Ratios**
-                </li>
-            </ul>
-        </div>
-        <NutrientRemovalDigitalTwinDialog />
-    </div>
-</Card>
+            <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Target Compounds</div>
+                        <div className="font-semibold text-accent">Nitrogen & Phosphorus</div>
+                    </div>
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Key Organisms</div>
+                        <div className="font-semibold text-accent">PAOs & AOB/NOB</div>
+                    </div>
+                </div>
+
+                <div className="bg-background/50 rounded-lg p-4 space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
+                    <ul className="text-sm space-y-1 text-muted-foreground">
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Modeling of **Internal Recycle** rates for Nitrogen control
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Simulation of **Phosphate Release/Uptake** by PAOs (Phosphorus Accumulating Organisms)
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Dynamic tracking of concentrations in each zone
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Interactive controls for **Anaerobic/Anoxic Zone Volume Ratios**
+                        </li>
+                    </ul>
+                </div>
+                <NutrientRemovalDigitalTwinDialog />
+            </div>
+        </Card>
 
           <div className="space-y-6">
             <ProcessSimulator
@@ -541,51 +698,51 @@ export default function TertiarySystemsPage() {
         {/* UV Treatment */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
           <Card className="glass-effect p-6 border-border/50 bg-gradient-to-br from-secondary/5 to-accent/5">
-    <div className="flex items-start justify-between mb-4">
-        <div>
-            <h3 className="text-lg font-semibold mb-2 text-secondary">⚡ UV Disinfection Digital Twin</h3>
-            <p className="text-sm text-muted-foreground">
-                3D flow simulation and dose modeling to optimize energy efficiency and disinfection efficacy.
-            </p>
-        </div>
-    </div>
-
-    <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-4 text-sm">
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Key Metric</div>
-                <div className="font-semibold text-accent">UV Dose </div>
+            <div className="flex items-start justify-between mb-4">
+                <div>
+                    <h3 className="text-lg font-semibold mb-2 text-secondary">⚡ UV Disinfection Digital Twin</h3>
+                    <p className="text-sm text-muted-foreground">
+                        3D flow simulation and dose modeling to optimize energy efficiency and disinfection efficacy.
+                    </p>
+                </div>
             </div>
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Physical Parameter</div>
-                <div className="font-semibold text-accent">UV Transmittance (UVT)</div>
-            </div>
-        </div>
 
-        <div className="bg-background/50 rounded-lg p-4 space-y-2">
-            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
-            <ul className="text-sm space-y-1 text-muted-foreground">
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Real-time modeling of **Lamp Aging** effects on UV output
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Prediction of **Quartz Sleeve Fouling** and required cleaning frequency
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Dynamic calculation of **Pathogen Inactivation** based on flow and
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Interactive controls for **Lamp Power Output** and **Disinfection Channel Flow Rate**
-                </li>
-            </ul>
-        </div>
-        <UVDisinfectionDigitalTwinDialog />
-    </div>
-</Card>
+            <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Key Metric</div>
+                        <div className="font-semibold text-accent">UV Dose </div>
+                    </div>
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Physical Parameter</div>
+                        <div className="font-semibold text-accent">UV Transmittance (UVT)</div>
+                    </div>
+                </div>
+
+                <div className="bg-background/50 rounded-lg p-4 space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
+                    <ul className="text-sm space-y-1 text-muted-foreground">
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Real-time modeling of **Lamp Aging** effects on UV output
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Prediction of **Quartz Sleeve Fouling** and required cleaning frequency
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Dynamic calculation of **Pathogen Inactivation** based on flow and
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Interactive controls for **Lamp Power Output** and **Disinfection Channel Flow Rate**
+                        </li>
+                    </ul>
+                </div>
+                <UVDisinfectionDigitalTwinDialog />
+            </div>
+        </Card>
 
           <div className="space-y-6">
             <ProcessSimulator
@@ -610,52 +767,52 @@ export default function TertiarySystemsPage() {
             />
           </div>
 
-         <Card className="glass-effect p-6 border-border/50 bg-gradient-to-br from-tertiary/5 to-accent/5">
-    <div className="flex items-start justify-between mb-4">
-        <div>
-            <h3 className="text-lg font-semibold mb-2 text-tertiary">🧪 Advanced Oxidation Process (AOP) Digital Twin</h3>
-            <p className="text-sm text-muted-foreground">
-                Simulation of advanced chemical reactions to model the generation of **Hydroxyl Radicals.
-            </p>
-        </div>
-    </div>
-
-    <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-4 text-sm">
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Key Oxidant</div>
-                <div className="font-semibold text-accent">Hydroxyl Radical </div>
+          <Card className="glass-effect p-6 border-border/50 bg-gradient-to-br from-tertiary/5 to-accent/5">
+            <div className="flex items-start justify-between mb-4">
+                <div>
+                    <h3 className="text-lg font-semibold mb-2 text-tertiary">🧪 Advanced Oxidation Process (AOP) Digital Twin</h3>
+                    <p className="text-sm text-muted-foreground">
+                        Simulation of advanced chemical reactions to model the generation of **Hydroxyl Radicals.
+                    </p>
+                </div>
             </div>
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Target Action</div>
-                <div className="font-semibold text-accent">Mineralization & Degradation</div>
-            </div>
-        </div>
 
-        <div className="bg-background/50 rounded-lg p-4 space-y-2">
-            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
-            <ul className="text-sm space-y-1 text-muted-foreground">
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Modeling of **Radical Scavenging** effects by natural organic matter
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Simulation of **Micropollutant Degradation** kinetics (e.g., pharmaceuticals)
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Optimization of **Reagent Dosing versus treatment time
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Interactive controls for or **Ozone Contact Time**
-                </li>
-            </ul>
-        </div>
-        <AOPDigitalTwinDialog />
-    </div>
-</Card>
+            <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Key Oxidant</div>
+                        <div className="font-semibold text-accent">Hydroxyl Radical </div>
+                    </div>
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Target Action</div>
+                        <div className="font-semibold text-accent">Mineralization & Degradation</div>
+                    </div>
+                </div>
+
+                <div className="bg-background/50 rounded-lg p-4 space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
+                    <ul className="text-sm space-y-1 text-muted-foreground">
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Modeling of **Radical Scavenging** effects by natural organic matter
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Simulation of **Micropollutant Degradation** kinetics (e.g., pharmaceuticals)
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Optimization of **Reagent Dosing versus treatment time
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Interactive controls for or **Ozone Contact Time**
+                        </li>
+                    </ul>
+                </div>
+                <AOPDigitalTwinDialog />
+            </div>
+        </Card>
         </div>
         
         {/* RUN SIMULATION BUTTON */}
@@ -676,46 +833,47 @@ export default function TertiarySystemsPage() {
             </Button>
         </div>
 
-        {/* --- UPDATED RECOMMENDATIONS CARD (Dynamic) --- */}
-        <Card className="glass-effect p-8 border-border/50 border-accent/30 bg-accent/5 mb-12">
-          <h3 className="text-lg font-semibold mb-4 text-accent flex items-center gap-2">
-             <Lightbulb className="w-5 h-5" />
-             AI Optimization Recommendations
-          </h3>
-          
-          {simulationResults?.recommendations ? (
-             <div className="grid gap-6 md:grid-cols-2">
-                {Object.entries(simulationResults.recommendations).map(([key, messages]: [string, any]) => (
-                  <div key={key} className="space-y-2">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                        <div className="h-1.5 w-1.5 rounded-full bg-accent/50"></div>
-                        {key.replace(/_/g, ' ')}
-                    </h4>
-                    <ul className="space-y-2 bg-card/30 p-3 rounded-lg border border-border/50">
-                      {Array.isArray(messages) && messages.length > 0 ? (
-                        messages.map((msg: string, i: number) => (
-                          <li key={i} className="flex gap-3 text-sm">
-                            <span className="text-accent mt-0.5 font-bold">→</span>
-                            <span className="text-foreground/90 leading-relaxed">{msg}</span>
-                          </li>
-                        ))
-                      ) : (
-                         <li className="text-sm text-muted-foreground italic pl-1">No specific recommendations.</li>
-                      )}
-                    </ul>
-                  </div>
-                ))}
-             </div>
-          ) : (
-            <div className="text-center p-6 text-muted-foreground">
-                <p>Run the simulation to see AI-generated optimization strategies for Membrane, Nutrients, UV, and AOP.</p>
-            </div>
-          )}
-        </Card>
+        {/* --- DYNAMIC RECOMMENDATIONS CARD --- */}
+        {simulationResults && (
+            <Card className="glass-effect p-8 border-border/50 border-accent/30 bg-accent/5 mb-12">
+            <h3 className="text-lg font-semibold mb-4 text-accent flex items-center gap-2">
+                <Lightbulb className="w-5 h-5" />
+                AI Optimization Recommendations
+            </h3>
+            
+            {simulationResults?.recommendations ? (
+                <div className="grid gap-6 md:grid-cols-2">
+                    {Object.entries(simulationResults.recommendations).map(([key, messages]: [string, any]) => (
+                    <div key={key} className="space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+                            <div className="h-1.5 w-1.5 rounded-full bg-accent/50"></div>
+                            {key.replace(/_/g, ' ')}
+                        </h4>
+                        <ul className="space-y-2 bg-card/30 p-3 rounded-lg border border-border/50">
+                        {Array.isArray(messages) && messages.length > 0 ? (
+                            messages.map((msg: string, i: number) => (
+                            <li key={i} className="flex gap-3 text-sm">
+                                <span className="text-accent mt-0.5 font-bold">→</span>
+                                <span className="text-foreground/90 leading-relaxed">{msg}</span>
+                            </li>
+                            ))
+                        ) : (
+                            <li className="text-sm text-muted-foreground italic pl-1">No specific recommendations.</li>
+                        )}
+                        </ul>
+                    </div>
+                    ))}
+                </div>
+            ) : (
+                <div className="text-center p-6 text-muted-foreground">
+                    <p>Run the simulation to see AI-generated optimization strategies for Membrane, Nutrients, UV, and AOP.</p>
+                </div>
+            )}
+            </Card>
+        )}
 
-        {/* Navigation (Fixed Nesting) */}
+        {/* Navigation */}
         <div className="flex justify-between mt-12">
-          {/* FIXED: Use asChild to fix hydration error */}
           <Button asChild variant="outline" className="border-border hover:bg-card bg-transparent">
             <Link href="/biological-process">
               ← Back to Biological Process

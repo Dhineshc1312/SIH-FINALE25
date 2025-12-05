@@ -1,11 +1,8 @@
 // lib/api-client.ts
 
-const API_BASE_URL = 
-  (typeof window !== 'undefined' && window.location.hostname !== 'localhost') || process.env.NODE_ENV === 'production'
-    ? "" // Use relative path on deployed environment
-    : "http://localhost:8000"; // Use absolute path only for local development
+const API_BASE_URL = "http://localhost:8000"; // Ensure your backend is running here
 
-// 2. Helper to get the token safely from client-side storage
+// Helper to get the token safely from client-side storage
 function getAuthToken(): string | null {
   if (typeof window !== "undefined") {
     return localStorage.getItem("access_token");
@@ -66,7 +63,7 @@ export async function registerUser(userData: any) {
 
 // --- SIMULATIONS ---
 
-export async function validateStage(stage: 'primary' | 'secondary' | 'tertiary', data: any) {
+export async function validateStage(stage: "primary" | "secondary" | "tertiary", data: any) {
   const token = getAuthToken();
   
   if (!token) {
@@ -75,10 +72,10 @@ export async function validateStage(stage: 'primary' | 'secondary' | 'tertiary',
 
   try {
     const response = await fetch(`${API_BASE_URL}/api/${stage}/validate`, {
-      method: 'POST',
+      method: "POST",
       headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`, // Attach token for protected route
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${token}`, // Attach token for protected route
       },
       body: JSON.stringify(data),
     });
@@ -104,9 +101,9 @@ export async function fetchSimulationHistory() {
 
   try {
     const response = await fetch(`${API_BASE_URL}/api/history`, {
-      method: 'GET',
+      method: "GET",
       headers: {
-        'Authorization': `Bearer ${token}`,
+        "Authorization": `Bearer ${token}`,
       },
     });
 
@@ -121,14 +118,62 @@ export async function fetchSimulationHistory() {
   }
 }
 
+// --- NEW: OPTIMIZATION FUNCTION ---
+
+// Optional: helper types
+type StageKey = "primary" | "secondary" | "tertiary";
+type OptimizationMode = "balanced" | "energy" | "efficiency";
+
+export async function runOptimization(
+  stage: StageKey,
+  currentConfig: any,
+  mode: OptimizationMode = "balanced"
+) {
+  const token = getAuthToken();
+  
+  if (!token) {
+    throw new Error("Unauthorized: Please log in to run optimization.");
+  }
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/${stage}/optimize`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        // This shape matches OptimizationRequest in main.py
+        current_config: currentConfig,
+        mode,
+        n_samples: 80,
+        top_k: 3,
+      }),
+    });
+
+    if (response.status === 401) {
+      throw new Error("Session expired. Please login again.");
+    }
+
+    if (!response.ok) {
+      throw new Error(`Optimization failed: ${response.statusText}`);
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error("Optimization Error:", error);
+    throw error;
+  }
+}
+
 export async function extractPdfData(file: File) {
   const formData = new FormData();
-  formData.append('file', file);
+  formData.append("file", file);
 
   try {
     // PDF extraction is public in backend, so no auth token needed (optional)
     const response = await fetch(`${API_BASE_URL}/api/extract-pdf`, {
-      method: 'POST',
+      method: "POST",
       body: formData,
     });
 

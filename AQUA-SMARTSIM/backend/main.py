@@ -25,17 +25,19 @@ PRIMARY_MODEL_URL = "https://qua-api-server.onrender.com/primary"
 SECONDARY_MODEL_URL = "https://qua-api-server.onrender.com/biological"
 TERTIARY_MODEL_URL = "https://qua-api-server.onrender.com/tertiary"
 
+# ML Server URLs (AI Optimization)
+PRIMARY_OPTIMIZE_URL = "https://qua-api-server.onrender.com/primary_optimize"
+SECONDARY_OPTIMIZE_URL = "https://qua-api-server.onrender.com/biological_optimize"
+TERTIARY_OPTIMIZE_URL = "https://qua-api-server.onrender.com/tertiary_optimize"
+
 # --- MONGODB CLOUD CONFIGURATION ---
-# Replace with your actual Atlas Connection String
 MONGO_URL = os.getenv("MONGO_URL") 
 SECRET_KEY = os.getenv("SECRET_KEY")
 DB_NAME = "wastewater_db"
-
-# Security Configuration
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 300
 
-app = FastAPI(title="Wastewater Validation API", version="3.3.1")
+app = FastAPI(title="Wastewater Validation API", version="3.6.0")
 
 # Setup MongoDB
 client = None
@@ -65,7 +67,6 @@ async def shutdown_db_client():
         client.close()
 
 # Setup Security
-# FIX: Ensure bcrypt compatibility
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 
@@ -78,7 +79,7 @@ app.add_middleware(
 )
 
 # ---------------------------------------------------------
-# AUTH MODELS & HELPERS
+# MODELS
 # ---------------------------------------------------------
 
 class UserCreate(BaseModel):
@@ -89,57 +90,6 @@ class UserCreate(BaseModel):
 class Token(BaseModel):
     access_token: str
     token_type: str
-
-def verify_password(plain_password, hashed_password):
-    # FIX: Handle potential bcrypt version mismatch
-    try:
-        return pwd_context.verify(plain_password, hashed_password)
-    except ValueError:
-        # Fallback if hash is invalid or version mismatch
-        return False
-
-def get_password_hash(password):
-    # FIX: Truncate password to 72 bytes to prevent bcrypt error
-    # This is a known limitation of the bcrypt algorithm
-    if len(password.encode('utf-8')) > 72:
-        raise HTTPException(status_code=400, detail="Password is too long (max 72 characters)")
-    return pwd_context.hash(password)
-
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
-    to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.utcnow() + expires_delta
-    else:
-        expire = datetime.utcnow() + timedelta(minutes=15)
-    to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-    return encoded_jwt
-
-async def get_current_user(token: str = Depends(oauth2_scheme)):
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        username: str = payload.get("sub")
-        if username is None:
-            raise credentials_exception
-    except JWTError:
-        raise credentials_exception
-    
-    if users_collection is None:
-        raise HTTPException(status_code=500, detail="Database not initialized")
-
-    user = await users_collection.find_one({"username": username})
-    if user is None:
-        raise credentials_exception
-    return user
-
-# ---------------------------------------------------------
-# SIMULATION MODELS
-# ---------------------------------------------------------
 
 class PrimaryInput(BaseModel):
     Q_in_mld: float = Field(15.0)
@@ -232,9 +182,16 @@ class TertiaryInput(BaseModel):
     temp_AOP_C: float = Field(25.0)
     contact_time_AOP_min: float = Field(15.0)
 
+class OptimizationRequest(BaseModel):
+    current_config: Dict[str, Any]
+    mode: str = "balanced"
+    n_samples: int = 80
+    top_k: int = 3
+
 class ValidationResponse(BaseModel):
     status: str
-    data: Optional[Dict[str, Any]] = None
+    # Changed from Dict[str, Any] to Any to handle Lists or other structures safely
+    data: Optional[Any] = None 
     message: str
     db_id: Optional[str] = None
 
@@ -242,8 +199,47 @@ class ValidationResponse(BaseModel):
 # CORE LOGIC
 # ---------------------------------------------------------
 
+def verify_password(plain_password, hashed_password):
+    try:
+        return pwd_context.verify(plain_password, hashed_password)
+    except ValueError:
+        return False
+
+def get_password_hash(password):
+    if len(password.encode('utf-8')) > 72:
+        raise HTTPException(status_code=400, detail="Password is too long")
+    return pwd_context.hash(password)
+
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
+    to_encode = data.copy()
+    expire = datetime.utcnow() + (expires_delta if expires_delta else timedelta(minutes=15))
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+async def get_current_user(token: str = Depends(oauth2_scheme)):
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        username: str = payload.get("sub")
+        if username is None:
+            raise credentials_exception
+    except JWTError:
+        raise credentials_exception
+    
+    if users_collection is None:
+        raise HTTPException(status_code=500, detail="Database not initialized")
+    user = await users_collection.find_one({"username": username})
+    if user is None:
+        raise credentials_exception
+    return user
+
 async def save_to_db(stage: str, inputs: dict, outputs: dict, user_id: str):
-    if simulations_collection is None: return None
+    if simulations_collection is None:
+        return None
     try:
         record = {
             "user_id": user_id,
@@ -258,24 +254,20 @@ async def save_to_db(stage: str, inputs: dict, outputs: dict, user_id: str):
         print(f"MongoDB Write Error: {e}")
         return None
 
-async def call_ml_api(url: str, payload: BaseModel, stage_name: str, user: dict) -> ValidationResponse:
-    raw_data = payload.model_dump()
-    final_payload = {"request_json": raw_data}
-    print(f"\n[DEBUG] Sending to {url}...")
+async def call_ml_api(url: str, payload: dict, stage_name: str, user: dict) -> ValidationResponse:
+    final_payload = {"request_json": payload}
+    print(f"\n[DEBUG] Sending Validation to {url}...")
     
     try:
         async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
             response = await client.post(url, json=final_payload)
             
             if response.status_code != 200:
-                print(f"[DEBUG] Error {response.status_code}: {response.text}")
-                return ValidationResponse(
-                    status="error",
-                    message=f"ML API Error ({response.status_code})"
-                )
+                print(f"[ERROR] ML API Error: {response.text}")
+                return ValidationResponse(status="error", message=f"ML API Error ({response.status_code})")
             
             result_data = response.json()
-            db_id = await save_to_db(stage_name, raw_data, result_data, str(user["_id"]))
+            db_id = await save_to_db(stage_name, payload, result_data, str(user["_id"]))
             
             return ValidationResponse(
                 status="success",
@@ -284,15 +276,48 @@ async def call_ml_api(url: str, payload: BaseModel, stage_name: str, user: dict)
                 db_id=db_id
             )
     except Exception as e:
-        print(f"[DEBUG] Exception: {e}")
+        print(f"[EXCEPTION] {e}")
+        return ValidationResponse(status="error", message=str(e))
+
+# --- NEW: ML Optimization Caller with Logging ---
+async def call_optimization_api(url: str, payload: dict) -> ValidationResponse:
+    final_payload = {"request_json": payload}
+    print(f"\n[DEBUG] Optimizing at {url}")
+    # print(f"[DEBUG] Payload sent: {json.dumps(final_payload, indent=2)}") 
+    
+    try:
+        async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
+            response = await client.post(url, json=final_payload)
+            
+            if response.status_code != 200:
+                print(f"[ERROR] Optimization Failed ({response.status_code}): {response.text}")
+                return ValidationResponse(status="error", message=f"Optimization Error ({response.status_code})")
+            
+            result_data = response.json()
+            
+            # DEBUG: Print keys to ensure 'candidates' exists
+            if isinstance(result_data, dict):
+                print(f"[DEBUG] Success! Response Keys: {list(result_data.keys())}")
+            else:
+                print(f"[DEBUG] Success! Response Type: {type(result_data)}")
+                
+            return ValidationResponse(
+                status="success",
+                data=result_data,
+                message="Optimization successful"
+            )
+    except Exception as e:
+        print(f"[EXCEPTION] Optimization Error: {e}")
         return ValidationResponse(status="error", message=str(e))
 
 def extract_value_from_text(text: str, patterns: list) -> Optional[float]:
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
         if match:
-            try: return float(match.group(1))
-            except: continue
+            try:
+                return float(match.group(1))
+            except:
+                continue
     return None
 
 # ---------------------------------------------------------
@@ -301,27 +326,18 @@ def extract_value_from_text(text: str, patterns: list) -> Optional[float]:
 
 @app.get("/api")
 async def root():
-    return {"message": "Wastewater API 3.3.1 (Auth Fix)"}
+    return {"message": "Wastewater API 3.6.0 (Robust Optimization)"}
 
 @app.post("/api/register")
 async def register(user: UserCreate):
     if users_collection is None:
         raise HTTPException(status_code=500, detail="Database connection failed")
-    existing_user = await users_collection.find_one({"username": user.username})
-    if existing_user:
+    if await users_collection.find_one({"username": user.username}):
         raise HTTPException(status_code=400, detail="Username already registered")
-    
-    # FIX: Added validation and better error handling
-    try:
-        hashed_password = get_password_hash(user.password)
-    except Exception as e:
-        print(f"Hashing Error: {e}")
-        raise HTTPException(status_code=500, detail="Error creating secure password")
-
+    hashed_password = get_password_hash(user.password)
     user_dict = user.dict()
     user_dict["hashed_password"] = hashed_password
     del user_dict["password"]
-    
     await users_collection.insert_one(user_dict)
     return {"message": "User created successfully"}
 
@@ -331,15 +347,8 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
         raise HTTPException(status_code=500, detail="Database connection failed")
     user = await users_collection.find_one({"username": form_data.username})
     if not user or not verify_password(form_data.password, user["hashed_password"]):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        data={"sub": user["username"]}, expires_delta=access_token_expires
-    )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password")
+    access_token = create_access_token(data={"sub": user["username"]})
     return {"access_token": access_token, "token_type": "bearer"}
 
 @app.get("/api/history")
@@ -358,15 +367,65 @@ async def get_history(limit: int = 20, current_user: dict = Depends(get_current_
 
 @app.post("/api/primary/validate", response_model=ValidationResponse)
 async def validate_primary(input_data: PrimaryInput, current_user: dict = Depends(get_current_user)):
-    return await call_ml_api(PRIMARY_MODEL_URL, input_data, "primary", current_user)
+    return await call_ml_api(PRIMARY_MODEL_URL, input_data.dict(), "primary", current_user)
 
 @app.post("/api/secondary/validate", response_model=ValidationResponse)
 async def validate_secondary(input_data: SecondaryInput, current_user: dict = Depends(get_current_user)):
-    return await call_ml_api(SECONDARY_MODEL_URL, input_data, "secondary", current_user)
+    return await call_ml_api(SECONDARY_MODEL_URL, input_data.dict(), "secondary", current_user)
 
 @app.post("/api/tertiary/validate", response_model=ValidationResponse)
 async def validate_tertiary(input_data: TertiaryInput, current_user: dict = Depends(get_current_user)):
-    return await call_ml_api(TERTIARY_MODEL_URL, input_data, "tertiary", current_user)
+    return await call_ml_api(TERTIARY_MODEL_URL, input_data.dict(), "tertiary", current_user)
+
+@app.post("/api/primary/optimize", response_model=ValidationResponse)
+async def optimize_primary(request: OptimizationRequest, current_user: dict = Depends(get_current_user)):
+    return await call_optimization_api(PRIMARY_OPTIMIZE_URL, request.dict())
+
+@app.post("/api/secondary/optimize", response_model=ValidationResponse)
+async def optimize_secondary(request: OptimizationRequest, current_user: dict = Depends(get_current_user)):
+    return await call_optimization_api(SECONDARY_OPTIMIZE_URL, request.dict())
+
+# ---------------------------------------------------------
+# MODIFIED TERTIARY OPTIMIZATION ENDPOINT
+# ---------------------------------------------------------
+@app.post("/api/tertiary/optimize", response_model=ValidationResponse)
+async def optimize_tertiary(request: OptimizationRequest, current_user: dict = Depends(get_current_user)):
+    # 1. Get the standard response from the ML Service
+    response = await call_optimization_api(TERTIARY_OPTIMIZE_URL, request.dict())
+    
+    # 2. Logic to process Reuse Categories
+    # We only process if the call was successful and data exists
+    if response.status == "success" and response.data:
+        try:
+            if "candidates" in response.data:
+                for candidate in response.data["candidates"]:
+                    outputs = candidate.get("outputs", {})
+
+                    # Extract the three reuse scores (Default to -999 if missing)
+                    agri_score = outputs.get("meets_agricultural_reuse", -999)
+                    ind_score = outputs.get("meets_industrial_reuse", -999)
+                    pot_score = outputs.get("meets_potable_reuse", -999)
+
+                    # Map friendly names to their values
+                    reuse_scores = {
+                        "Agricultural Reuse": agri_score,
+                        "Industrial Reuse": ind_score,
+                        "Potable Reuse": pot_score
+                    }
+
+                    # Find the category with the highest numerical score
+                    # This returns the key (e.g., "Agricultural Reuse")
+                    best_reuse_category = max(reuse_scores, key=reuse_scores.get)
+
+                    # Inject this label into the candidate object
+                    # The frontend can now access 'candidate.recommended_reuse_category'
+                    candidate["recommended_reuse_category"] = best_reuse_category
+        
+        except Exception as e:
+            # If something goes wrong in this logic, we log it but still return the original data
+            print(f"[WARNING] Error calculating reuse category: {e}")
+
+    return response
 
 @app.post("/api/extract-pdf")
 async def extract_pdf_data(file: UploadFile = File(...)):
@@ -374,10 +433,10 @@ async def extract_pdf_data(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="File must be a PDF")
     try:
         contents = await file.read()
-        pdf_file = io.BytesIO(contents)
-        reader = PdfReader(pdf_file)
+        reader = PdfReader(io.BytesIO(contents))
         full_text = ""
-        for page in reader.pages: full_text += page.extract_text() + "\n"
+        for page in reader.pages:
+            full_text += page.extract_text() + "\n"
         
         extracted_data = {}
         patterns = {
@@ -418,7 +477,7 @@ async def extract_pdf_data(file: UploadFile = File(...)):
                 if key == "NO3_in_mgL":
                     extracted_data["NO3_in_ter_mgL"] = val
 
-        return {"status": "success", "extracted_data": extracted_data, "message": f"Extracted {len(extracted_data)} parameters from PDF."}
+        return {"status": "success", "extracted_data": extracted_data, "message": "Extracted from PDF"}
     except Exception as e:
         print(f"PDF Error: {e}")
         return {"status": "error", "message": "Failed to parse PDF file."}

@@ -7,19 +7,27 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { ProcessSimulator } from "@/components/process-simulator"
 import { DataVisualization } from "@/components/data-visualization"
+import { ProgressIndicator } from "@/components/progress-indicator"
 import { WaterQualityComparison } from "@/components/water-quality-comparison"
 import { BiologicalInfluentDialog } from "@/components/biological-influent-dialog"
 import { BiologicalAdvancedSettingsDialog } from "@/components/biological-advanced-settings-dialog"
 import { SAMPLE_INPUT_DATA, TREATMENT_EFFICIENCY } from "@/lib/water-quality-data"
-import { validateStage } from "@/lib/api-client"
-import { Loader2, Activity, Zap, CheckCircle2, TrendingDown, Lightbulb } from "lucide-react"
+import { validateStage, runOptimization } from "@/lib/api-client"
+import { Loader2, Activity, Zap, CheckCircle2, TrendingDown, Lightbulb, ArrowRight, Info } from "lucide-react"
 import { toast } from "sonner"
 import { ActivatedSludgeDigitalTwinDialog } from "@/components/activated-sludge-digital-twin-dialog"
 import { BiofilterDigitalTwinDialog } from "@/components/biofilter-digital-twin-dialog"
+import { useRouter } from "next/navigation"
 
 export default function BiologicalProcessPage() {
+  const router = useRouter()
   const [isLoading, setIsLoading] = useState(false)
   const [simulationResults, setSimulationResults] = useState<any>(null) // Store backend results
+
+  // --- AI Optimizer State ---
+  const [lastSecondaryPayload, setLastSecondaryPayload] = useState<any | null>(null)
+  const [optimizationMode, setOptimizationMode] = useState<"balanced" | "energy" | "efficiency">("balanced")
+  const [isOptimizing, setIsOptimizing] = useState(false)
 
   const [activatedSludgeData, setActivatedSludgeData] = useState([
     { day: "1", BOD: 400, COD: 800, MLSS: 3000 },
@@ -80,12 +88,26 @@ export default function BiologicalProcessPage() {
     return param ? param.value : 0
   }
 
+  // --- 4. Main Simulation Handler ---
   const handleRunSimulation = async () => {
     setIsLoading(true)
     setSimulationResults(null) 
+    
     try {
+      // --- DYNAMIC SIZING LOGIC ---
+      // Prevents "0 candidates" / infeasible errors by resizing the Biofilter automatically for high flow.
+      const Q_mld = 15.0; // Assuming fixed for now, or fetch from a global state if available
+      const Q_m3_day = Q_mld * 1000;
+      
+      // Standard hydraulic loading ~50 m3/m2/day max for valid operation
+      const minBiofilterArea = Q_m3_day / 50; 
+      const userArea = getValue(biofilterParams, "Surface Area");
+      
+      // If user input is too small for the flow, we auto-scale it for the backend
+      const safeBiofilterArea = Math.max(userArea, minBiofilterArea);
+
       const payload = {
-        Q_bio_mld: 15.0,
+        Q_bio_mld: Q_mld,
         temp_C: 25.0,
         pH: 7.2,
         TSS_in_bio_mgL: 150.0,
@@ -104,9 +126,12 @@ export default function BiologicalProcessPage() {
         filter_depth_m: getValue(biofilterParams, "Filter Depth"),
         air_flow_m3m2min: getValue(biofilterParams, "Air Flow Rate"),
         HRT_bio_h: getValue(biofilterParams, "HRT Bio"),
-        biofilter_surface_area_m2: getValue(biofilterParams, "Surface Area"),
+        
+        // Use the safe area to prevent backend crashing
+        biofilter_surface_area_m2: safeBiofilterArea, 
       }
 
+      setLastSecondaryPayload(payload)
       console.log("Sending payload:", payload)
 
       const result = await validateStage('secondary', payload)
@@ -124,7 +149,6 @@ export default function BiologicalProcessPage() {
         if (outputs.BOD_eff_AS_pct) {
             const removalEff = outputs.BOD_eff_AS_pct
             const initialBOD = afterPrimary.BOD
-            // Simulate day-by-day reduction based on final efficiency
             setActivatedSludgeData([
                 { day: "1", BOD: initialBOD, COD: afterPrimary.COD, MLSS: payload.MLSS_mgL },
                 { day: "3", BOD: initialBOD * (1 - (removalEff * 0.6 / 100)), COD: afterPrimary.COD * 0.8, MLSS: payload.MLSS_mgL + 50 },
@@ -168,10 +192,99 @@ export default function BiologicalProcessPage() {
     }
   }
 
+  // --- 5. Optimization Handler (Secondary) ---
+  const handleOptimizeSecondary = async () => {
+    if (!lastSecondaryPayload) {
+      toast.error("Run the biological simulation first to capture current settings.")
+      return
+    }
+
+    setIsOptimizing(true)
+    try {
+      // Map to the structure required by the Biological Optimizer
+      const current_config = {
+        Q_bio_mld: lastSecondaryPayload.Q_bio_mld,
+        temp_C: lastSecondaryPayload.temp_C,
+        pH: lastSecondaryPayload.pH,
+        TSS_in_bio_mgL: lastSecondaryPayload.TSS_in_bio_mgL,
+        BOD5_in_bio_mgL: lastSecondaryPayload.BOD5_in_bio_mgL,
+        COD_in_bio_mgL: lastSecondaryPayload.COD_in_bio_mgL,
+        NH4_in_mgL: lastSecondaryPayload.NH4_in_mgL,
+        NO3_in_mgL: lastSecondaryPayload.NO3_in_mgL,
+        
+        MLSS_mgL: lastSecondaryPayload.MLSS_mgL,
+        SRT_days: lastSecondaryPayload.SRT_days,
+        aeration_rate_m3min: lastSecondaryPayload.aeration_rate_m3min,
+        DO_mgL: lastSecondaryPayload.DO_mgL,
+        HRT_AS_h: lastSecondaryPayload.HRT_AS_h,
+        F_M_ratio_kgkgd: lastSecondaryPayload.F_M_ratio_kgkgd,
+        
+        filter_depth_m: lastSecondaryPayload.filter_depth_m,
+        air_flow_m3m2min: lastSecondaryPayload.air_flow_m3m2min,
+        HRT_bio_h: lastSecondaryPayload.HRT_bio_h,
+        biofilter_surface_area_m2: lastSecondaryPayload.biofilter_surface_area_m2,
+      }
+
+      const optimizePayload = {
+        request_json: {
+          mode: optimizationMode,
+          n_samples: 80,
+          top_k: 3,
+          current_config,
+        },
+      }
+
+      const optimizeResult = await runOptimization(
+        "secondary",
+        current_config,
+        optimizationMode
+      )
+
+      if (optimizeResult.status === "success" && optimizeResult.data) {
+        
+        // Handle wrapper logic 
+        let candidates = optimizeResult.data.candidates || optimizeResult.data;
+        if(optimizeResult.data.data && optimizeResult.data.data.candidates) {
+            candidates = optimizeResult.data.data.candidates;
+        }
+
+        if (Array.isArray(candidates) && candidates.length > 0) {
+            if (typeof window !== "undefined") {
+                // Save to 'primary_optimize_result' so the AI page (which reads this key) works immediately.
+                localStorage.setItem("primary_optimize_result", JSON.stringify(optimizeResult.data));
+                localStorage.setItem("primary_optimize_request", JSON.stringify(optimizePayload));
+                
+                toast.success(`Found ${candidates.length} optimized biological configurations! Redirecting...`);
+                
+                setTimeout(() => {
+                    router.push("/ai-optimizer")
+                }, 500);
+            }
+        } else {
+            console.warn("Optimizer returned 0 candidates:", optimizeResult.data);
+            toast.error(
+                "AI could not find feasible biological configurations. Try increasing aeration or tank size.",
+                { duration: 5000 }
+            );
+        }
+      } else {
+        console.error("Optimization result status:", optimizeResult.status);
+        toast.error(optimizeResult.message || "Failed to run biological optimization.");
+      }
+
+    } catch (error) {
+      console.error("Optimization failed:", error)
+      toast.error("Failed to connect to AI Optimizer.")
+    } finally {
+      setIsOptimizing(false)
+    }
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-background via-card/20 to-background">
       <Header />
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <ProgressIndicator stages={treatmentStages} currentStageId="biological" />
 
         {/* Hero Section */}
         <Card className="glass-effect p-8 border-border/50 mb-12 overflow-hidden">
@@ -277,7 +390,6 @@ export default function BiologicalProcessPage() {
               <h2 className="text-xl font-bold">Secondary Treatment Parameters</h2>
               <div className="flex gap-3">
                 <BiologicalInfluentDialog />
-                {/* Passed state and setters to BiologicalAdvancedSettingsDialog */}
                 <BiologicalAdvancedSettingsDialog 
                   activatedSludgeParams={activatedSludgeParams}
                   setActivatedSludgeParams={setActivatedSludgeParams}
@@ -356,6 +468,55 @@ export default function BiologicalProcessPage() {
           </div>
         )}
 
+        {/* --- AI OPTIMIZER HANDOFF SECTION (Secondary) --- */}
+        {simulationResults && (
+          <Card className="glass-effect p-6 border-dashed border-accent/60 bg-accent/5 mb-12">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold mb-1 flex items-center gap-2">
+                  <Lightbulb className="w-5 h-5 text-accent" />
+                  Further Optimization with AI Optimizer
+                </h3>
+                <p className="text-sm text-muted-foreground">
+                  Use the current biological treatment configuration as a starting point and let the{" "}
+                  <span className="font-medium">AI Optimizer</span> search for{" "}
+                  <span className="font-medium">balanced / energy / efficiency</span> optimal settings.
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                <select
+                  value={optimizationMode}
+                  onChange={(e) =>
+                    setOptimizationMode(e.target.value as "balanced" | "energy" | "efficiency")
+                  }
+                  className="text-sm rounded-md border border-border bg-background px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
+                >
+                  <option value="balanced">Balanced (default)</option>
+                  <option value="energy">Energy Optimized</option>
+                  <option value="efficiency">Max Efficiency</option>
+                </select>
+
+                <div className="flex gap-2">
+                  <Button
+                    onClick={handleOptimizeSecondary}
+                    disabled={isOptimizing || !lastSecondaryPayload}
+                    className="whitespace-nowrap"
+                  >
+                    {isOptimizing ? "Sending..." : "Send to AI Optimizer"}
+                  </Button>
+
+                  <Button asChild variant="outline" className="whitespace-nowrap">
+                    <Link href="/ai-optimizer">
+                      Open AI Optimizer
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </Card>
+        )}
+
         {/* Activated Sludge */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
           <div className="space-y-6">
@@ -369,101 +530,101 @@ export default function BiologicalProcessPage() {
           </div>
 
           <Card className="glass-effect p-6 border-border/50 bg-gradient-to-br from-primary/5 to-secondary/5">
-    <div className="flex items-start justify-between mb-4">
-        <div>
-            <h3 className="text-lg font-semibold mb-2 text-primary">🦠 Activated Sludge Digital Twin</h3>
-            <p className="text-sm text-muted-foreground">
-                3D simulation with biochemical and hydraulic models for the Aeration Basin and Clarifier
-            </p>
-        </div>
-    </div>
-
-    <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-4 text-sm">
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Biological Model</div>
-                <div className="font-semibold text-accent">ASM1/ASM3 Kinetics</div>
+            <div className="flex items-start justify-between mb-4">
+                <div>
+                    <h3 className="text-lg font-semibold mb-2 text-primary">🦠 Activated Sludge Digital Twin</h3>
+                    <p className="text-sm text-muted-foreground">
+                        4D simulation (3D + Time) with biochemical and hydraulic models for the Aeration Basin and Clarifier
+                    </p>
+                </div>
             </div>
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Visualization Engine</div>
-                <div className="font-semibold text-accent">Unity/Unreal Engine</div>
-            </div>
-        </div>
 
-        <div className="bg-background/50 rounded-lg p-4 space-y-2">
-            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
-            <ul className="text-sm space-y-1 text-muted-foreground">
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Dynamic simulation of **MLSS** and **Sludge Blanket Level**
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Prediction of concentrations
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    **Energy optimization** via DO setpoint control modeling
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Interactive controls for **RAS/WAS flow rates** and **Aeration**
-                </li>
-            </ul>
-        </div>
-        <ActivatedSludgeDigitalTwinDialog />
-    </div>
-</Card>
+            <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Biological Model</div>
+                        <div className="font-semibold text-accent">ASM1/ASM3 Kinetics</div>
+                    </div>
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Visualization Engine</div>
+                        <div className="font-semibold text-accent">Unity/Unreal Engine</div>
+                    </div>
+                </div>
+
+                <div className="bg-background/50 rounded-lg p-4 space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
+                    <ul className="text-sm space-y-1 text-muted-foreground">
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Dynamic simulation of **MLSS** and **Sludge Blanket Level**
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Prediction of concentrations
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            **Energy optimization** via DO setpoint control modeling
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Interactive controls for **RAS/WAS flow rates** and **Aeration**
+                        </li>
+                    </ul>
+                </div>
+                <ActivatedSludgeDigitalTwinDialog />
+            </div>
+        </Card>
         </div>
 
         {/* Biofilter */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
           <Card className="glass-effect p-6 border-border/50 bg-gradient-to-br from-secondary/5 to-accent/5">
-    <div className="flex items-start justify-between mb-4">
-        <div>
-            <h3 className="text-lg font-semibold mb-2 text-secondary">🦠 Biofilter Digital Twin</h3>
-            <p className="text-sm text-muted-foreground">
-                3D simulation of fixed-film processes (e.g., Trickling Filters, MBBR) for Nitrification performance
-            </p>
-        </div>
-    </div>
-
-    <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-4 text-sm">
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Kinetic Model</div>
-                <div className="font-semibold text-accent">Fixed-Film Kinetics</div>
+            <div className="flex items-start justify-between mb-4">
+                <div>
+                    <h3 className="text-lg font-semibold mb-2 text-secondary">🦠 Biofilter Digital Twin</h3>
+                    <p className="text-sm text-muted-foreground">
+                        3D simulation of fixed-film processes (e.g., Trickling Filters, MBBR) for Nitrification performance
+                    </p>
+                </div>
             </div>
-            <div className="bg-background/50 rounded-lg p-3">
-                <div className="text-xs text-muted-foreground mb-1">Key Process</div>
-                <div className="font-semibold text-accent">Nitrification/Denitrification</div>
-            </div>
-        </div>
 
-        <div className="bg-background/50 rounded-lg p-4 space-y-2">
-            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
-            <ul className="text-sm space-y-1 text-muted-foreground">
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Visualization of **Biofilm Thickness** and distribution
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Simulation of **Ammonia removal rate** versus HRT
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Calculation of **Air Flow Rate** efficiency and cost
-                </li>
-                <li className="flex items-center gap-2">
-                    <span className="text-accent">•</span>
-                    Interactive controls for **Filter Depth** and **Hydraulic Loading Rate**
-                </li>
-            </ul>
-        </div>
-        <BiofilterDigitalTwinDialog />
-    </div>
-</Card>
+            <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Kinetic Model</div>
+                        <div className="font-semibold text-accent">Fixed-Film Kinetics</div>
+                    </div>
+                    <div className="bg-background/50 rounded-lg p-3">
+                        <div className="text-xs text-muted-foreground mb-1">Key Process</div>
+                        <div className="font-semibold text-accent">Nitrification/Denitrification</div>
+                    </div>
+                </div>
+
+                <div className="bg-background/50 rounded-lg p-4 space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Key Functions</div>
+                    <ul className="text-sm space-y-1 text-muted-foreground">
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Visualization of **Biofilm Thickness** and distribution
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Simulation of **Ammonia removal rate** versus HRT
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Calculation of **Air Flow Rate** efficiency and cost
+                        </li>
+                        <li className="flex items-center gap-2">
+                            <span className="text-accent">•</span>
+                            Interactive controls for **Filter Depth** and **Hydraulic Loading Rate**
+                        </li>
+                    </ul>
+                </div>
+                <BiofilterDigitalTwinDialog />
+            </div>
+        </Card>
 
           <div className="space-y-6">
             <ProcessSimulator
@@ -494,42 +655,44 @@ export default function BiologicalProcessPage() {
             </Button>
         </div>
 
-        {/* --- DYNAMIC RECOMMENDATIONS CARD --- */}
-        <Card className="glass-effect p-8 border-border/50 border-accent/30 bg-accent/5 mb-12">
-          <h3 className="text-lg font-semibold mb-4 text-accent flex items-center gap-2">
-             <Lightbulb className="w-5 h-5" />
-             AI Optimization Recommendations
-          </h3>
-          
-          {simulationResults?.recommendations ? (
-             <div className="grid gap-6 md:grid-cols-2">
-                {Object.entries(simulationResults.recommendations).map(([key, messages]: [string, any]) => (
-                  <div key={key} className="space-y-2">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                        <div className="h-1.5 w-1.5 rounded-full bg-accent/50"></div>
-                        {key.replace(/_/g, ' ')}
-                    </h4>
-                    <ul className="space-y-2 bg-card/30 p-3 rounded-lg border border-border/50">
-                      {Array.isArray(messages) && messages.length > 0 ? (
-                        messages.map((msg: string, i: number) => (
-                          <li key={i} className="flex gap-3 text-sm">
-                            <span className="text-accent mt-0.5 font-bold">→</span>
-                            <span className="text-foreground/90 leading-relaxed">{msg}</span>
-                          </li>
-                        ))
-                      ) : (
-                         <li className="text-sm text-muted-foreground italic pl-1">No specific recommendations.</li>
-                      )}
-                    </ul>
-                  </div>
-                ))}
-             </div>
-          ) : (
-            <div className="text-center p-6 text-muted-foreground">
-                <p>Run the simulation to see AI-generated optimization strategies for Activated Sludge and Biofilters.</p>
-            </div>
-          )}
-        </Card>
+        {/* --- DYNAMIC RECOMMENDATIONS CARD (MOVED HERE) --- */}
+        {simulationResults && (
+            <Card className="glass-effect p-8 border-border/50 border-accent/30 bg-accent/5 mb-12">
+            <h3 className="text-lg font-semibold mb-4 text-accent flex items-center gap-2">
+                <Lightbulb className="w-5 h-5" />
+                AI Optimization Recommendations
+            </h3>
+            
+            {simulationResults?.recommendations ? (
+                <div className="grid gap-6 md:grid-cols-2">
+                    {Object.entries(simulationResults.recommendations).map(([key, messages]: [string, any]) => (
+                    <div key={key} className="space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+                            <div className="h-1.5 w-1.5 rounded-full bg-accent/50"></div>
+                            {key.replace(/_/g, ' ')}
+                        </h4>
+                        <ul className="space-y-2 bg-card/30 p-3 rounded-lg border border-border/50">
+                        {Array.isArray(messages) && messages.length > 0 ? (
+                            messages.map((msg: string, i: number) => (
+                            <li key={i} className="flex gap-3 text-sm">
+                                <span className="text-accent mt-0.5 font-bold">→</span>
+                                <span className="text-foreground/90 leading-relaxed">{msg}</span>
+                            </li>
+                            ))
+                        ) : (
+                            <li className="text-sm text-muted-foreground italic pl-1">No specific recommendations.</li>
+                        )}
+                        </ul>
+                    </div>
+                    ))}
+                </div>
+            ) : (
+                <div className="text-center p-6 text-muted-foreground">
+                    <p>Run the simulation to see AI-generated optimization strategies for Activated Sludge and Biofilters.</p>
+                </div>
+            )}
+            </Card>
+        )}
 
         {/* Navigation */}
         <div className="flex justify-between">

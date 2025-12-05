@@ -70,23 +70,6 @@ export default function DashboardPage() {
           allowFullScreen
         />
 
-        {/* Overlay Controls / Info (Bottom Center) */}
-        <div className="absolute bottom-8 left-1/2 -translate-x-1/2 pointer-events-none z-20 w-full max-w-md px-4">
-          <Card className="glass-effect px-6 py-4 bg-slate-900/80 border-sky-500/30 text-sky-100 backdrop-blur-md shadow-2xl shadow-sky-900/20 text-center">
-            <div className="flex items-center justify-center gap-3 mb-1">
-               <div className="relative flex h-3 w-3">
-                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
-                 <span className="relative inline-flex rounded-full h-3 w-3 bg-green-500"></span>
-               </div>
-               <span className="font-bold text-lg tracking-wide">LIVE SIMULATION ACTIVE</span>
-            </div>
-            <p className="text-xs text-slate-400 flex items-center justify-center gap-2 mt-2">
-              <MousePointerClick className="w-4 h-4" />
-              Drag to Rotate • Scroll to Zoom • Right-Click to Pan
-            </p>
-          </Card>
-        </div>
-
       </main>
     </div>
   )
