@@ -14,6 +14,10 @@ import { SAMPLE_INPUT_DATA, TREATMENT_EFFICIENCY } from "@/lib/water-quality-dat
 import { validateStage, runOptimization } from "@/lib/api-client"
 import { useRouter } from "next/navigation"
 
+// PDF Generation Libraries
+import jsPDF from "jspdf"
+import autoTable from "jspdf-autotable"
+
 import {
   Loader2,
   Activity,
@@ -24,7 +28,8 @@ import {
   Droplets,
   Info,
   ArrowRight,
-  Lightbulb
+  Lightbulb,
+  FileDown
 } from "lucide-react"
 
 import { ScreeningDigitalTwinDialog } from "@/components/screening-digital-twin-dialog"
@@ -169,12 +174,6 @@ export default function PrimaryTreatmentPage() {
       
       // If "Flow Rate" in UI is m3/h (which it is in state), we convert to MLD for backend
       // 1 MLD = 1000 m3/day = 41.6 m3/h
-      // So if value is 50 (m3/h) -> ~1.2 MLD.
-      // If value is 50 (MLD) -> ~2000 m3/h.
-      // Let's assume the backend expects MLD. If your slider says "Flow Rate (m³/h)" and value is 50, that is tiny (~1.2 MLD).
-      // However, typical inputs might be interpreted differently. Let's ensure consistency.
-      // Assuming Q_in_mld is derived from the slider.
-      
       const Q_val = getValue(screeningParams, "Flow Rate");
       // If slider is m3/h, we convert to MLD for the backend field Q_in_mld
       const Q_mld = (Q_val * 24) / 1000; 
@@ -193,6 +192,7 @@ export default function PrimaryTreatmentPage() {
         Q_in_mld: Q_mld > 0.1 ? Q_mld : 15.0, // Fallback if conversion fails
         temp_C: 18.5,
         pH: inputWaterQuality.pH,
+        TDS_in_mgL: inputWaterQuality.TDS, // Fixed typo lowercase
         TSS_in_mgL: 350.0,
         BOD5_in_mgL: inputWaterQuality.BOD,
         COD_in_mgL: inputWaterQuality.COD,
@@ -312,6 +312,7 @@ export default function PrimaryTreatmentPage() {
         Q_in_mld: lastPrimaryPayload.Q_in_mld,
         temp_C: lastPrimaryPayload.temp_C,
         pH: lastPrimaryPayload.pH,
+        TDS_in_mgL: lastPrimaryPayload.TDS_in_mgL,
         TSS_in_mgL: lastPrimaryPayload.TSS_in_mgL,
         BOD5_in_mgL: lastPrimaryPayload.BOD5_in_mgL,
         COD_in_mgL: lastPrimaryPayload.COD_in_mgL,
@@ -374,17 +375,17 @@ export default function PrimaryTreatmentPage() {
         if (Array.isArray(candidates) && candidates.length > 0) {
             // SUCCESS CASE
             if (typeof window !== "undefined") {
-                // 1. SET THE SOURCE FLAG TO PRIMARY (Crucial Fix)
-                localStorage.setItem("optimization_source", "primary");
+              // 1. SET THE SOURCE FLAG TO PRIMARY (Crucial Fix)
+              localStorage.setItem("optimization_source", "primary");
 
-                localStorage.setItem("primary_optimize_result", JSON.stringify(optimizeResult.data));
-                localStorage.setItem("primary_optimize_request", JSON.stringify(optimizePayload));
-                
-                toast.success(`Found ${candidates.length} optimized configurations! Redirecting...`);
-                
-                setTimeout(() => {
-                    router.push("/ai-optimizer")
-                }, 500);
+              localStorage.setItem("primary_optimize_result", JSON.stringify(optimizeResult.data));
+              localStorage.setItem("primary_optimize_request", JSON.stringify(optimizePayload));
+              
+              toast.success(`Found ${candidates.length} optimized configurations! Redirecting...`);
+              
+              setTimeout(() => {
+                  router.push("/ai-optimizer")
+              }, 500);
             }
         } else {
             // FAILURE CASE: API success, but 0 solutions
@@ -404,6 +405,266 @@ export default function PrimaryTreatmentPage() {
       toast.error("Failed to connect to AI Optimizer.")
     } finally {
       setIsOptimizing(false)
+    }
+  }
+
+  // --- PDF Download Handler (UPDATED) ---
+  const handleDownloadPDF = () => {
+    if (!simulationResults) {
+        toast.error("Please run the simulation first.");
+        return;
+    }
+    
+    // Fallback if payload is missing (should not happen if simulation runs first)
+    const influentDataFromPayload = lastPrimaryPayload || { Q_in_mld: 0, TSS_in_mgL: 350 }; 
+
+    try {
+        const doc = new jsPDF();
+        
+        // 1. Title & Metadata
+        doc.setFontSize(22);
+        doc.setTextColor(40, 40, 40);
+        doc.text("Primary Treatment Simulation Report", 14, 20);
+        doc.setFontSize(10);
+        doc.setTextColor(100, 100, 100);
+        doc.text(`Generated on: ${new Date().toLocaleString()}`, 14, 28);
+        doc.text(`Reuse Target: ${targetReuse ? targetReuse.charAt(0).toUpperCase() + targetReuse.slice(1) : "Not Specified"}`, 14, 33);
+
+        // 2. Section: Influent Water Quality
+        doc.setFontSize(14);
+        doc.setTextColor(0, 50, 150); // Primary Blue
+        doc.text("1. Influent Water Quality (Inputs)", 14, 45);
+
+        const influentData = [
+            ["Flow Rate", influentDataFromPayload.Q_in_mld?.toFixed(2) || 'N/A', "MLD"],
+            ["pH", inputWaterQuality.pH, "-"],
+            ["BOD", inputWaterQuality.BOD, "mg/L"],
+            ["COD", inputWaterQuality.COD, "mg/L"],
+            ["TSS", influentDataFromPayload.TSS_in_mgL?.toFixed(2) || '350 (est)', "mg/L"],
+            ["Turbidity", inputWaterQuality.turbidity, "NTU"],
+            ["TDS", inputWaterQuality.TDS, "mg/L"],
+        ];
+
+        autoTable(doc, {
+            head: [['Parameter', 'Value', 'Unit']],
+            body: influentData,
+            startY: 50,
+            theme: 'striped',
+            headStyles: { fillColor: [66, 133, 244] },
+            margin: { left: 14 }
+        });
+
+        // 3. Section: Operational Parameters (Config)
+        let finalY = (doc as any).lastAutoTable.finalY + 15;
+        doc.setFontSize(14);
+        doc.setTextColor(0, 50, 150);
+        doc.text("2. Operational Configuration", 14, finalY);
+
+        const configRows = [
+            // Screening
+            ...screeningParams.map(p => ["Screening", p.name, `${p.value} ${p.unit}`]),
+            // Grit
+            ...gritRemovalParams.map(p => ["Grit Removal", p.name, `${p.value} ${p.unit}`]),
+            // Sedimentation
+            ...sedimentationParams.map(p => ["Sedimentation", p.name, `${p.value} ${p.unit}`]),
+            // Flotation
+            ...flotationParams.map(p => ["Flotation", p.name, `${p.value} ${p.unit}`]),
+        ];
+
+        autoTable(doc, {
+            head: [['Process Stage', 'Parameter', 'Configured Value']],
+            body: configRows,
+            startY: finalY + 5,
+            theme: 'grid',
+            headStyles: { fillColor: [40, 40, 40] },
+            columnStyles: { 0: { fontStyle: 'bold' } },
+        });
+
+        // 4. Section: Simulation Results (UPDATED TO BE COMPREHENSIVE)
+        finalY = (doc as any).lastAutoTable.finalY + 15;
+        
+        // Check for page break
+        if (finalY > 250) {
+            doc.addPage();
+            finalY = 20;
+        }
+
+        doc.setFontSize(14);
+        doc.setTextColor(0, 150, 50); // Success Green
+        doc.text("3. Simulation Results (Outputs)", 14, finalY);
+
+        const resultsData = [
+            // Screening Metrics
+            ["Screening", "TSS Removal Eff", `${simulationResults.screen_TSS_removal_eff_pct?.toFixed(2)}%`],
+            ["Screening", "TSS After Screen", `${simulationResults.TSS_after_screen_mgL?.toFixed(2)} mg/L`],
+            ["Screening", "Energy Usage", `${simulationResults.screen_energy_kwh_day?.toFixed(2)} kWh/day`],
+            // Grit Removal Metrics
+            ["Grit Removal", "Removal Efficiency", `${simulationResults.grit_removal_eff_pct?.toFixed(2)}%`],
+            ["Grit Removal", "TSS After Grit", `${simulationResults.TSS_after_grit_mgL?.toFixed(2)} mg/L`],
+            ["Grit Removal", "Energy Usage", `${simulationResults.grit_energy_kwh_day?.toFixed(2)} kWh/day`],
+            // Sedimentation Metrics
+            ["Sedimentation", "TSS Removal Eff", `${simulationResults.sed_TSS_removal_eff_pct?.toFixed(2)}%`],
+            ["Sedimentation", "BOD Removal Eff", `${simulationResults.sed_BOD_removal_eff_pct?.toFixed(2)}%`],
+            ["Sedimentation", "COD Removal Eff", `${simulationResults.sed_COD_removal_eff_pct?.toFixed(2)}%`],
+            ["Sedimentation", "BOD After Sed", `${simulationResults.BOD5_after_sed_mgL?.toFixed(2)} mg/L`],
+            ["Sedimentation", "TSS After Sed", `${simulationResults.TSS_after_sed_mgL?.toFixed(2)} mg/L`],
+            ["Sedimentation", "Energy Usage", `${simulationResults.sed_energy_kwh_day?.toFixed(2)} kWh/day`],
+            // Flotation (DAF) Metrics
+            ["DAF", "TSS Removal Eff", `${simulationResults.daf_TSS_removal_eff_pct?.toFixed(2)}%`],
+            ["DAF", "O&G Removal Eff", `${simulationResults.daf_OG_removal_eff_pct?.toFixed(2)}%`],
+            ["DAF", "COD Removal Eff", `${simulationResults.daf_COD_removal_eff_pct?.toFixed(2)}%`],
+            ["DAF", "Energy Usage", `${simulationResults.daf_energy_kwh_day?.toFixed(2)} kWh/day`],
+            // Final Effluent Quality
+            ["FINAL EFFLUENT", "TSS Final", `${simulationResults.TSS_final_mgL?.toFixed(2)} mg/L`],
+            ["FINAL EFFLUENT", "BOD Final", `${simulationResults.BOD5_final_mgL?.toFixed(2)} mg/L`],
+            ["FINAL EFFLUENT", "COD Final", `${simulationResults.COD_final_mgL?.toFixed(2)} mg/L`],
+            ["FINAL EFFLUENT", "O&G Final", `${simulationResults.oil_grease_final_mgL?.toFixed(2)} mg/L`],
+            ["FINAL EFFLUENT", "Flow Rate Final", `${simulationResults.Q_final_mld?.toFixed(2)} MLD`],
+        ];
+
+        autoTable(doc, {
+            head: [['Process/Metric', 'Parameter', 'Result']],
+            body: resultsData,
+            startY: finalY + 5,
+            theme: 'striped',
+            headStyles: { fillColor: [34, 197, 94] }, // Green
+            columnStyles: { 0: { fontStyle: 'bold' } }, 
+        });
+
+        // 5. Recommendations
+        finalY = (doc as any).lastAutoTable.finalY + 15;
+          if (finalY > 230) {
+            doc.addPage();
+            finalY = 20;
+        }
+
+        doc.setFontSize(14);
+        doc.setTextColor(200, 100, 0); // Orange
+        doc.text("4. AI Recommendations", 14, finalY);
+
+        let recommendationText: any[] = [];
+        if (simulationResults.recommendations) {
+            Object.entries(simulationResults.recommendations).forEach(([key, msgs]: [string, any]) => {
+                if (Array.isArray(msgs)) {
+                    msgs.forEach(msg => {
+                        recommendationText.push([`${key.replace(/_/g, ' ')}: ${msg}`]);
+                    });
+                }
+            });
+        } else {
+            recommendationText.push(["No specific recommendations generated."]);
+        }
+
+        autoTable(doc, {
+            body: recommendationText,
+            startY: finalY + 5,
+            theme: 'plain',
+            styles: { fontSize: 10, cellPadding: 3 },
+        });
+
+        // Save
+        doc.save('primary_treatment_report.pdf');
+        toast.success("PDF Report downloaded successfully");
+
+    } catch (error) {
+        console.error("PDF Generation Error:", error);
+        toast.error("Failed to generate PDF");
+    }
+  }
+
+  // --- CSV Download Handler (UPDATED) ---
+  const handleDownloadCSV = () => {
+    if (!simulationResults || !lastPrimaryPayload) {
+        toast.error("Please run the simulation first.");
+        return;
+    }
+
+    try {
+        // --- 1. Prepare Header Row for CSV ---
+        let csvContent = "Category,Parameter,Value,Unit\n";
+        
+        // Helper function to safely add a row
+        const addResultRow = (category: string, param: string, key: string, unit: string, precision: number = 2) => {
+            const value = simulationResults[key] !== undefined ? simulationResults[key].toFixed(precision) : 'N/A';
+            const cleanedParam = String(param).replace(/"/g, '""');
+            csvContent += `${category},"${cleanedParam}","${value}","${unit}"\n`;
+        };
+
+        // --- 2. Influent Water Quality (from inputWaterQuality & Payload) ---
+        csvContent += "INFLUENT QUALITY\n";
+        csvContent += `Influent Quality,"Flow Rate (Q)",${lastPrimaryPayload.Q_in_mld.toFixed(2)},MLD\n`;
+        csvContent += `Influent Quality,"TSS Initial",${lastPrimaryPayload.TSS_in_mgL.toFixed(2)},mg/L\n`;
+        csvContent += `Influent Quality,"BOD Initial",${lastPrimaryPayload.BOD5_in_mgL.toFixed(2)},mg/L\n`;
+        csvContent += `Influent Quality,"COD Initial",${lastPrimaryPayload.COD_in_mgL.toFixed(2)},mg/L\n`;
+        csvContent += `Influent Quality,"pH",${lastPrimaryPayload.pH.toFixed(2)},-\n`;
+        csvContent += `Influent Quality,"TDS",${lastPrimaryPayload.TDS_in_mgL.toFixed(2)},mg/L\n`;
+        csvContent += `Influent Quality,"Turbidity",${lastPrimaryPayload.turbidity.toFixed(2)},NTU\n`;
+        
+        // --- 3. Operational Configuration (from parameter states) ---
+        csvContent += "OPERATIONAL CONFIGURATION\n";
+        const configParams = [
+            ...screeningParams.map(p => ["Screening", p.name, p.value, p.unit]),
+            ...gritRemovalParams.map(p => ["Grit Removal", p.name, p.value, p.unit]),
+            ...sedimentationParams.map(p => ["Sedimentation", p.name, p.value, p.unit]),
+            ...flotationParams.map(p => ["Flotation", p.name, p.value, p.unit]),
+        ];
+        configParams.forEach(([process, param, value, unit]) => {
+            const cleanedProcess = String(process).replace(/"/g, '""');
+            const cleanedParam = String(param).replace(/"/g, '""');
+            csvContent += `Config,"${cleanedProcess} - ${cleanedParam}","${value}","${unit}"\n`;
+        });
+        
+        // --- 4. Simulation Results (EXPANDED using helper function) ---
+        csvContent += "SIMULATION RESULTS\n";
+        
+        // Screening Metrics
+        addResultRow("Screening", "TSS Removal Eff", "screen_TSS_removal_eff_pct", "%");
+        addResultRow("Screening", "TSS After Screen", "TSS_after_screen_mgL", "mg/L");
+        addResultRow("Screening", "Energy Consumed", "screen_energy_kwh_day", "kWh/day");
+        
+        // Grit Removal Metrics
+        addResultRow("Grit Removal", "Removal Efficiency", "grit_removal_eff_pct", "%");
+        addResultRow("Grit Removal", "TSS After Grit", "TSS_after_grit_mgL", "mg/L");
+        addResultRow("Grit Removal", "Energy Consumed", "grit_energy_kwh_day", "kWh/day");
+
+        // Sedimentation Metrics
+        addResultRow("Sedimentation", "TSS Removal Eff", "sed_TSS_removal_eff_pct", "%");
+        addResultRow("Sedimentation", "BOD Removal Eff", "sed_BOD_removal_eff_pct", "%");
+        addResultRow("Sedimentation", "COD Removal Eff", "sed_COD_removal_eff_pct", "%");
+        addResultRow("Sedimentation", "TSS After Sed", "TSS_after_sed_mgL", "mg/L");
+        addResultRow("Sedimentation", "BOD After Sed", "BOD5_after_sed_mgL", "mg/L");
+        addResultRow("Sedimentation", "COD After Sed", "COD_after_sed_mgL", "mg/L");
+        addResultRow("Sedimentation", "Energy Consumed", "sed_energy_kwh_day", "kWh/day");
+
+        // Flotation (DAF) Metrics
+        addResultRow("Flotation (DAF)", "TSS Removal Eff", "daf_TSS_removal_eff_pct", "%");
+        addResultRow("Flotation (DAF)", "O&G Removal Eff", "daf_OG_removal_eff_pct", "%");
+        addResultRow("Flotation (DAF)", "COD Removal Eff", "daf_COD_removal_eff_pct", "%");
+        addResultRow("Flotation (DAF)", "Energy Consumed", "daf_energy_kwh_day", "kWh/day");
+
+        // Final Effluent Quality
+        addResultRow("Final Effluent", "TSS Final", "TSS_final_mgL", "mg/L");
+        addResultRow("Final Effluent", "BOD Final", "BOD5_final_mgL", "mg/L");
+        addResultRow("Final Effluent", "COD Final", "COD_final_mgL", "mg/L");
+        addResultRow("Final Effluent", "Oil & Grease Final", "oil_grease_final_mgL", "mg/L");
+        addResultRow("Final Effluent", "Flow Rate Final (Q)", "Q_final_mld", "MLD");
+        
+        // --- 5. Create Blob and Download ---
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.setAttribute('href', url);
+        link.setAttribute('download', 'primary_treatment_report.csv');
+        link.style.visibility = 'hidden';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        toast.success("CSV Report downloaded successfully");
+
+    } catch (error) {
+        console.error("CSV Generation Error:", error);
+        toast.error("Failed to generate CSV");
     }
   }
 
@@ -432,7 +693,7 @@ export default function PrimaryTreatmentPage() {
             >
               <div className="flex flex-col items-center gap-3">
                 <div className={`p-3 rounded-full ${targetReuse === 'agriculture' ? 'bg-green-500 text-white' : 'bg-muted text-muted-foreground'
-                  }`}>
+                    }`}>
                   <Leaf className="w-6 h-6" />
                 </div>
                 <h3 className="font-semibold">Agriculture Reuse</h3>
@@ -450,7 +711,7 @@ export default function PrimaryTreatmentPage() {
             >
               <div className="flex flex-col items-center gap-3">
                 <div className={`p-3 rounded-full ${targetReuse === 'industrial' ? 'bg-blue-500 text-white' : 'bg-muted text-muted-foreground'
-                  }`}>
+                    }`}>
                   <Factory className="w-6 h-6" />
                 </div>
                 <h3 className="font-semibold">Industrial Reuse</h3>
@@ -468,7 +729,7 @@ export default function PrimaryTreatmentPage() {
             >
               <div className="flex flex-col items-center gap-3">
                 <div className={`p-3 rounded-full ${targetReuse === 'potable' ? 'bg-purple-500 text-white' : 'bg-muted text-muted-foreground'
-                  }`}>
+                    }`}>
                   <Droplets className="w-6 h-6" />
                 </div>
                 <h3 className="font-semibold">Potable Reuse</h3>
@@ -682,10 +943,37 @@ export default function PrimaryTreatmentPage() {
         {simulationResults && (
           <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700">
             <Card className="glass-effect p-6 border-primary/20 bg-primary/5">
-              <h3 className="text-xl font-bold mb-6 flex items-center gap-2 text-primary">
-                <Activity className="w-6 h-6" />
-                Simulation Results Summary
-              </h3>
+              
+              {/* --- HEADER WITH DOWNLOAD BUTTONS (UPDATED) --- */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-4">
+                <h3 className="text-xl font-bold flex items-center gap-2 text-primary">
+                  <Activity className="w-6 h-6" />
+                  Simulation Results Summary
+                </h3>
+                
+                <div className="flex gap-3">
+                    {/* NEW: CSV Download Button */}
+                    <Button 
+                        onClick={handleDownloadCSV} 
+                        variant="outline" 
+                        size="sm" 
+                        className="gap-2 border-primary/30 hover:bg-primary/10"
+                    >
+                        <FileDown className="w-4 h-4" />
+                        Download CSV
+                    </Button>
+                    {/* Existing PDF Download Button */}
+                    <Button 
+                        onClick={handleDownloadPDF} 
+                        variant="outline" 
+                        size="sm" 
+                        className="gap-2 border-primary/30 hover:bg-primary/10"
+                    >
+                        <FileDown className="w-4 h-4" />
+                        Download PDF Report
+                    </Button>
+                </div>
+              </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-card/50 p-4 rounded-lg border border-border/50">

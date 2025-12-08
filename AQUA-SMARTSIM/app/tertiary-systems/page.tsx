@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react" // <-- ADDED useEffect
 import Link from "next/link"
 import { Header } from "@/components/header"
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,7 @@ import { AlertStatusBadge } from "@/components/alert-status-badge"
 import { TertiaryInfluentDialog } from "@/components/tertiary-influent-dialog"
 import { TertiaryAdvancedSettingsDialog } from "@/components/tertiary-advanced-settings-dialog"
 import { validateStage, runOptimization } from "@/lib/api-client"
-import { Loader2, Activity, Zap, Droplets, TrendingDown, ShieldCheck, Lightbulb, CheckCircle2, ArrowRight } from "lucide-react"
+import { Loader2, Activity, Zap, Droplets, TrendingDown, ShieldCheck, Lightbulb, CheckCircle2, ArrowRight, Printer, FileDown } from "lucide-react"
 import { toast } from "sonner"
 import { MembraneFiltrationDigitalTwinDialog } from "@/components/membrane-filtration-digital-twin-dialog"
 import { NutrientRemovalDigitalTwinDialog } from "@/components/nutrient-removal-digital-twin-dialog"
@@ -24,6 +24,9 @@ export default function TertiarySystemsPage() {
   const router = useRouter()
   const [isLoading, setIsLoading] = useState(false)
   const [simulationResults, setSimulationResults] = useState<any>(null) // Store backend results
+
+  // NEW STATE FOR STABLE DATE
+  const [reportDate, setReportDate] = useState<string>('') 
 
   // --- AI Optimizer State ---
   const [lastTertiaryPayload, setLastTertiaryPayload] = useState<any | null>(null)
@@ -100,6 +103,12 @@ export default function TertiarySystemsPage() {
     { id: "dashboard", name: "Digital Twin Dashboard", href: "/dashboard" },
     { id: "impact", name: "Impact", href: "/environmental-impact" },
   ]
+
+  // --- Date Effect for Hydration Fix ---
+  useEffect(() => {
+    // This runs only on the client after hydration, providing a stable date string
+    setReportDate(new Date().toLocaleString());
+  }, []);
 
   // --- Helper to get value from params array ---
   const getValue = (params: any[], namePart: string) => {
@@ -206,7 +215,7 @@ export default function TertiarySystemsPage() {
                 { time: "30", micropollutants: 100 - (removalPct * 0.4), degradation: removalPct * 0.4 },
                 { time: "60", micropollutants: 100 - (removalPct * 0.7), degradation: removalPct * 0.7 },
                 { time: "120", micropollutants: 100 - removalPct, degradation: removalPct },
-             ])
+              ])
         }
 
         toast.success("Tertiary Simulation completed successfully!")
@@ -261,10 +270,10 @@ export default function TertiarySystemsPage() {
         coagulant_dose_mgL: lastTertiaryPayload.coagulant_dose_mgL,
         mixing_intensity_s_1: lastTertiaryPayload.mixing_intensity_s_1,
 
-        UV_dose_mJcm2: lastTertiaryPayload.uv_dose,         // Map
-        lamp_power_W: lastTertiaryPayload.lamp_power,       // Map
+        UV_dose_mJcm2: lastTertiaryPayload.uv_dose,      // Map
+        lamp_power_W: lastTertiaryPayload.lamp_power,      // Map
         UV_contact_time_s: lastTertiaryPayload.uv_contact_time, // Map
-        UVT_pct: lastTertiaryPayload.uvt_pct || 90.0,       // Map
+        UVT_pct: lastTertiaryPayload.uvt_pct || 90.0,      // Map
 
         ozone_dose_mgL: lastTertiaryPayload.ozone_dose_mgL,
         H2O2_mgL: lastTertiaryPayload.h2o2_concentration,   // Map
@@ -329,52 +338,139 @@ export default function TertiarySystemsPage() {
     }
   }
 
+  // --- Print / PDF Handler (Dependency Free) ---
+  const handlePrintReport = () => {
+    if (!simulationResults) {
+        toast.error("Please run the simulation first.");
+        return;
+    }
+    window.print();
+  }
+  
+  // --- CSV/Excel Download Handler ---
+  const handleDownloadCSV = () => {
+    if (!simulationResults) {
+        toast.error("Please run the simulation first to generate data.");
+        return;
+    }
+
+    const outputs = simulationResults.outputs || {};
+    const recommendations = simulationResults.recommendations || {};
+    
+    let csvContent = "Tertiary Treatment Simulation Results\n";
+    csvContent += `Report Generated: ${new Date().toLocaleString()}\n\n`;
+
+    // 1. Simulation Outputs
+    csvContent += "Simulation Outputs\n";
+    for (const [key, value] of Object.entries(outputs)) {
+        let displayValue = value;
+        if (typeof value === 'number') {
+            displayValue = (value as number).toFixed(3);
+        }
+        csvContent += `${key},${displayValue}\n`;
+    }
+    csvContent += "\n";
+
+    // 2. Recommendations
+    csvContent += "AI Optimization Recommendations\n";
+    for (const [section, messages] of Object.entries(recommendations)) {
+        csvContent += `Section: ${section.replace(/_/g, ' ')}\n`;
+        if (Array.isArray(messages)) {
+            messages.forEach((msg, index) => {
+                csvContent += `Recommendation ${index + 1}:,${msg}\n`;
+            });
+        }
+    }
+    csvContent += "\n";
+    
+    // 3. Current Configuration (Inputs)
+    csvContent += "Current Input Parameters\n";
+    const allParams = [
+        ...membraneParams,
+        ...nutrientRemovalParams,
+        ...uvParams,
+        ...advancedOxidationParams
+    ];
+    csvContent += "Parameter Name,Value,Unit\n";
+    allParams.forEach(p => {
+        csvContent += `"${p.name.replace(/"/g, '""')}","${p.value}","${p.unit}"\n`;
+    });
+    
+    // Create a Blob and trigger download
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', 'tertiary_simulation_report.csv');
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    
+    toast.info("Downloading simulation data as CSV...");
+  }
+
   return (
-    <div className="min-h-screen bg-gradient-to-b from-background via-card/20 to-background">
-      <Header />
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <ProgressIndicator stages={treatmentStages} currentStageId="tertiary" />
+    <div className="min-h-screen bg-gradient-to-b from-background via-card/20 to-background print:bg-white print:from-white print:to-white">
+      <div className="print:hidden">
+        <Header />
+      </div>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 print:p-0 print:max-w-none">
+        
+        {/* Printable Title Block - FIXED HYDRATION ISSUE */}
+        <div className="hidden print:block mb-8 border-b pb-4">
+            <h1 className="text-3xl font-bold text-gray-900">Tertiary Treatment Simulation Report</h1>
+            <p className="text-gray-500 mt-2">
+              Generated on {reportDate || "Generating..."} {/* Use the stable state variable */}
+            </p>
+        </div>
+
+        {/* Progress Indicator - Hide on Print */}
+        <div className="print:hidden">
+            <ProgressIndicator stages={treatmentStages} currentStageId="tertiary" />
+        </div>
 
         {/* Hero Section */}
-        <Card className="glass-effect p-8 border-border/50 mb-12 overflow-hidden">
+        <Card className="glass-effect p-8 border-border/50 mb-12 overflow-hidden print:border print:shadow-none print:break-inside-avoid">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
             <div>
-              <h1 className="text-4xl font-bold mb-4 bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent">
+              <h1 className="text-4xl font-bold mb-4 bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent print:text-black print:bg-none">
                 Tertiary Treatment
               </h1>
-              <p className="text-lg text-muted-foreground mb-6">
+              <p className="text-lg text-muted-foreground mb-6 print:text-gray-700">
                 Advanced treatment stage that polishes water to high-quality standards for reuse. Membrane filtration,
                 UV disinfection, advanced oxidation, and nutrient removal remove remaining contaminants, pathogens,
                 micropollutants, and nutrients.
               </p>
               <div className="flex gap-4">
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-accent">
+                <div className="text-center print:border print:p-2 print:rounded">
+                  <div className="text-3xl font-bold text-accent print:text-black">
                     {simulationResults?.outputs?.overall_pathogen_removal_pct 
                       ? `${simulationResults.outputs.overall_pathogen_removal_pct.toFixed(2)}%` 
                       : "99.9%"}
                   </div>
-                  <div className="text-xs text-muted-foreground">Pathogen Removal</div>
+                  <div className="text-xs text-muted-foreground print:text-gray-600">Pathogen Removal</div>
                 </div>
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-accent">
+                <div className="text-center print:border print:p-2 print:rounded">
+                  <div className="text-3xl font-bold text-accent print:text-black">
                     {simulationResults?.outputs?.turbidity_final_NTU 
                       ? `${simulationResults.outputs.turbidity_final_NTU.toFixed(2)}` 
                       : "0.5"}
                   </div>
-                  <div className="text-xs text-muted-foreground">Final NTU</div>
+                  <div className="text-xs text-muted-foreground print:text-gray-600">Final NTU</div>
                 </div>
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-accent">
+                <div className="text-center print:border print:p-2 print:rounded">
+                  <div className="text-3xl font-bold text-accent print:text-black">
                     {simulationResults?.outputs?.tertiary_total_energy_kwh_day 
                       ? `${Math.round(simulationResults.outputs.tertiary_total_energy_kwh_day)}` 
                       : "—"}
                   </div>
-                  <div className="text-xs text-muted-foreground">kWh/day</div>
+                  <div className="text-xs text-muted-foreground print:text-gray-600">kWh/day</div>
                 </div>
               </div>
             </div>
-            <div className="relative h-80 rounded-lg overflow-hidden">
+            <div className="relative h-80 rounded-lg overflow-hidden print:hidden">
               <img
                 src="/membrane-filtration-ultrafiltration-wastewater-tre.jpg"
                 alt="Tertiary Treatment Membrane System"
@@ -384,8 +480,8 @@ export default function TertiarySystemsPage() {
           </div>
         </Card>
 
-        {/* Overview Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-12">
+        {/* Overview Cards - Hide on Print */}
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-12 print:hidden">
           <Card className="glass-effect p-6 border-border/50">
             <div className="text-sm text-muted-foreground mb-2">Tertiary Stage 1</div>
             <div className="text-2xl font-bold text-primary mb-1">Membrane Filtration</div>
@@ -408,8 +504,8 @@ export default function TertiarySystemsPage() {
           </Card>
         </div>
 
-        {/* Visual Representation Section */}
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 mb-12">
+        {/* Visual Representation Section - Hide on Print */}
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 mb-12 print:hidden">
            <Card className="glass-effect p-6 border-border/50">
             <div className="relative h-48 rounded-lg overflow-hidden mb-4">
               <img src="/ultrafiltration-membrane-modules-wastewater-treatm.jpg" alt="Membrane" className="w-full h-full object-cover"/>
@@ -440,8 +536,31 @@ export default function TertiarySystemsPage() {
           </Card>
         </div>
 
-        {/* Treatment Efficiency Metrics */}
-        <div className="mb-6">
+        {/* Configuration Summary - PRINT ONLY */}
+        <div className="hidden print:block mb-8">
+            <h3 className="text-xl font-bold mb-4">Operational Configuration</h3>
+            <div className="grid grid-cols-2 gap-4 text-sm">
+                <div className="border p-4">
+                    <h4 className="font-bold mb-2">Membrane Filtration</h4>
+                    {membraneParams.map(p => <div key={p.name} className="flex justify-between border-b py-1"><span>{p.name}</span><span>{p.value} {p.unit}</span></div>)}
+                </div>
+                <div className="border p-4">
+                    <h4 className="font-bold mb-2">Nutrient Removal</h4>
+                    {nutrientRemovalParams.map(p => <div key={p.name} className="flex justify-between border-b py-1"><span>{p.name}</span><span>{p.value} {p.unit}</span></div>)}
+                </div>
+                <div className="border p-4">
+                    <h4 className="font-bold mb-2">UV Disinfection</h4>
+                    {uvParams.map(p => <div key={p.name} className="flex justify-between border-b py-1"><span>{p.name}</span><span>{p.value} {p.unit}</span></div>)}
+                </div>
+                <div className="border p-4">
+                    <h4 className="font-bold mb-2">Advanced Oxidation</h4>
+                    {advancedOxidationParams.map(p => <div key={p.name} className="flex justify-between border-b py-1"><span>{p.name}</span><span>{p.value} {p.unit}</span></div>)}
+                </div>
+            </div>
+        </div>
+
+        {/* Treatment Efficiency Metrics - Hide on Print */}
+        <div className="mb-6 print:hidden">
           <Card className="glass-effect p-6 border-border/50">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-bold">Tertiary Treatment Parameters</h2>
@@ -468,55 +587,81 @@ export default function TertiarySystemsPage() {
         {/* === SIMULATION RESULTS VISUALIZATION === */}
         {simulationResults && (
           <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700">
-            <Card className="glass-effect p-6 border-primary/20 bg-primary/5">
-              <h3 className="text-xl font-bold mb-6 flex items-center gap-2 text-primary">
-                <Activity className="w-6 h-6" /> 
-                Tertiary Simulation Results
-              </h3>
+            <Card className="glass-effect p-6 border-primary/20 bg-primary/5 print:bg-white print:border-gray-200 print:shadow-none print:break-inside-avoid">
+              
+              {/* --- HEADER WITH DOWNLOAD BUTTON --- */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-4">
+                <h3 className="text-xl font-bold flex items-center gap-2 text-primary print:text-black">
+                  <Activity className="w-6 h-6 print:hidden" /> 
+                  Tertiary Simulation Results
+                </h3>
+
+                <div className="flex gap-3">
+                  <Button 
+                      onClick={handlePrintReport} 
+                      variant="outline" 
+                      size="sm" 
+                      className="gap-2 border-primary/30 hover:bg-primary/10 print:hidden"
+                  >
+                      <Printer className="w-4 h-4" />
+                      Print / PDF
+                  </Button>
+                  <Button 
+                      onClick={handleDownloadCSV} 
+                      variant="outline" 
+                      size="sm" 
+                      className="gap-2 border-primary/30 hover:bg-primary/10 print:hidden"
+                      disabled={!simulationResults}
+                  >
+                      <FileDown className="w-4 h-4" />
+                      Download CSV
+                  </Button>
+                </div>
+              </div>
               
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">Final Turbidity</div>
-                  <div className="text-2xl font-bold text-foreground">
+                  <div className="text-2xl font-bold text-foreground print:text-black">
                     {simulationResults.outputs?.turbidity_final_NTU?.toFixed(2)} NTU
                   </div>
                   <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                    <Droplets className="w-3 h-3 text-blue-400"/> Polished Water
+                    <Droplets className="w-3 h-3 text-blue-400 print:hidden"/> Polished Water
                   </div>
                 </div>
 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">Pathogen Removal</div>
-                  <div className="text-2xl font-bold text-foreground">
+                  <div className="text-2xl font-bold text-foreground print:text-black">
                     {simulationResults.outputs?.overall_pathogen_removal_pct?.toFixed(2)}%
                   </div>
                   <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3 text-green-500"/> Disinfection
+                    <ShieldCheck className="w-3 h-3 text-green-500 print:hidden"/> Disinfection
                   </div>
                 </div>
 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">Total Energy</div>
-                  <div className="text-2xl font-bold text-yellow-500 flex items-center gap-1">
-                    {simulationResults.outputs?.tertiary_total_energy_kwh_day?.toFixed(1)} <Zap className="w-4 h-4"/>
+                  <div className="text-2xl font-bold text-yellow-500 flex items-center gap-1 print:text-black">
+                    {simulationResults.outputs?.tertiary_total_energy_kwh_day?.toFixed(1)} <Zap className="w-4 h-4 print:hidden"/>
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">kWh / day</div>
                 </div>
 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">Final COD</div>
-                  <div className="text-2xl font-bold text-secondary">
+                  <div className="text-2xl font-bold text-secondary print:text-black">
                     {simulationResults.outputs?.COD_final_ter_mgL?.toFixed(1)} <span className="text-sm font-normal">mg/L</span>
                   </div>
                   <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                    <TrendingDown className="w-3 h-3" /> Reduced
+                    <TrendingDown className="w-3 h-3 print:hidden" /> Reduced
                   </div>
                 </div>
 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">Final BOD</div>
-                  <div className="text-2xl font-bold text-secondary">
+                  <div className="text-2xl font-bold text-secondary print:text-black">
                     {simulationResults.outputs?.BOD_final_ter_mgL?.toFixed(1)} <span className="text-sm font-normal">mg/L</span>
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">Effluent Quality</div>
@@ -526,9 +671,9 @@ export default function TertiarySystemsPage() {
           </div>
         )}
 
-        {/* --- AI OPTIMIZER HANDOFF SECTION --- */}
+        {/* --- AI OPTIMIZER HANDOFF SECTION - Hide on Print --- */}
         {simulationResults && (
-          <Card className="glass-effect p-6 border-dashed border-accent/60 bg-accent/5 mb-12">
+          <Card className="glass-effect p-6 border-dashed border-accent/60 bg-accent/5 mb-12 print:hidden">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <div>
                 <h3 className="text-lg font-semibold mb-1 flex items-center gap-2">
@@ -575,8 +720,8 @@ export default function TertiarySystemsPage() {
           </Card>
         )}
 
-        {/* Membrane Filtration */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
+        {/* Membrane Filtration - Hide on Print (Interactive) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12 print:hidden">
           <div className="space-y-6">
             <ProcessSimulator
               title="Membrane Filtration"
@@ -635,8 +780,8 @@ export default function TertiarySystemsPage() {
         </Card>
         </div>
 
-        {/* Nutrient Removal */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
+        {/* Nutrient Removal - Hide on Print (Interactive) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12 print:hidden">
           <Card className="glass-effect p-6 border-border/50 bg-gradient-to-br from-primary/5 to-accent/5">
             <div className="flex items-start justify-between mb-4">
                 <div>
@@ -695,8 +840,8 @@ export default function TertiarySystemsPage() {
           </div>
         </div>
 
-        {/* UV Treatment */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
+        {/* UV Treatment - Hide on Print (Interactive) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12 print:hidden">
           <Card className="glass-effect p-6 border-border/50 bg-gradient-to-br from-secondary/5 to-accent/5">
             <div className="flex items-start justify-between mb-4">
                 <div>
@@ -755,8 +900,8 @@ export default function TertiarySystemsPage() {
           </div>
         </div>
 
-        {/* Advanced Oxidation */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
+        {/* Advanced Oxidation - Hide on Print (Interactive) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12 print:hidden">
           <div className="space-y-6">
             <ProcessSimulator
               title="Advanced Oxidation Process (AOP)"
@@ -806,7 +951,7 @@ export default function TertiarySystemsPage() {
                         </li>
                         <li className="flex items-center gap-2">
                             <span className="text-accent">•</span>
-                            Interactive controls for or **Ozone Contact Time**
+                            Interactive controls for **Ozone Contact Time**
                         </li>
                     </ul>
                 </div>
@@ -815,8 +960,8 @@ export default function TertiarySystemsPage() {
         </Card>
         </div>
         
-        {/* RUN SIMULATION BUTTON */}
-        <div className="flex justify-center mb-12">
+        {/* RUN SIMULATION BUTTON - Hide on Print */}
+        <div className="flex justify-center mb-12 print:hidden">
             <Button 
                 onClick={handleRunSimulation} 
                 className="bg-primary hover:bg-primary/90 text-lg px-8 py-6 rounded-xl shadow-lg hover:shadow-xl transition-all"
@@ -835,8 +980,8 @@ export default function TertiarySystemsPage() {
 
         {/* --- DYNAMIC RECOMMENDATIONS CARD --- */}
         {simulationResults && (
-            <Card className="glass-effect p-8 border-border/50 border-accent/30 bg-accent/5 mb-12">
-            <h3 className="text-lg font-semibold mb-4 text-accent flex items-center gap-2">
+            <Card className="glass-effect p-8 border-border/50 border-accent/30 bg-accent/5 mb-12 print:border-gray-200 print:shadow-none print:break-inside-avoid">
+            <h3 className="text-lg font-semibold mb-4 text-accent flex items-center gap-2 print:text-black">
                 <Lightbulb className="w-5 h-5" />
                 AI Optimization Recommendations
             </h3>
@@ -845,16 +990,16 @@ export default function TertiarySystemsPage() {
                 <div className="grid gap-6 md:grid-cols-2">
                     {Object.entries(simulationResults.recommendations).map(([key, messages]: [string, any]) => (
                     <div key={key} className="space-y-2">
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                            <div className="h-1.5 w-1.5 rounded-full bg-accent/50"></div>
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2 print:text-gray-600">
+                            <div className="h-1.5 w-1.5 rounded-full bg-accent/50 print:bg-gray-400"></div>
                             {key.replace(/_/g, ' ')}
                         </h4>
-                        <ul className="space-y-2 bg-card/30 p-3 rounded-lg border border-border/50">
+                        <ul className="space-y-2 bg-card/30 p-3 rounded-lg border border-border/50 print:border-none print:p-0">
                         {Array.isArray(messages) && messages.length > 0 ? (
                             messages.map((msg: string, i: number) => (
                             <li key={i} className="flex gap-3 text-sm">
-                                <span className="text-accent mt-0.5 font-bold">→</span>
-                                <span className="text-foreground/90 leading-relaxed">{msg}</span>
+                                <span className="text-accent mt-0.5 font-bold print:text-black">→</span>
+                                <span className="text-foreground/90 leading-relaxed print:text-black">{msg}</span>
                             </li>
                             ))
                         ) : (
@@ -866,14 +1011,14 @@ export default function TertiarySystemsPage() {
                 </div>
             ) : (
                 <div className="text-center p-6 text-muted-foreground">
-                    <p>Run the simulation to see AI-generated optimization strategies for Membrane, Nutrients, UV, and AOP.</p>
+                    <p>Run the simulation to see AI-generated optimization strategies.</p>
                 </div>
             )}
             </Card>
         )}
 
-        {/* Navigation */}
-        <div className="flex justify-between mt-12">
+        {/* Navigation - Hide on Print */}
+        <div className="flex justify-between mt-12 print:hidden">
           <Button asChild variant="outline" className="border-border hover:bg-card bg-transparent">
             <Link href="/biological-process">
               ← Back to Biological Process

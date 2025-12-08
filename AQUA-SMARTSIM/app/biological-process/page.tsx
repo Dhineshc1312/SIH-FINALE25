@@ -13,7 +13,7 @@ import { BiologicalInfluentDialog } from "@/components/biological-influent-dialo
 import { BiologicalAdvancedSettingsDialog } from "@/components/biological-advanced-settings-dialog"
 import { SAMPLE_INPUT_DATA, TREATMENT_EFFICIENCY } from "@/lib/water-quality-data"
 import { validateStage, runOptimization } from "@/lib/api-client"
-import { Loader2, Activity, Zap, CheckCircle2, TrendingDown, Lightbulb, ArrowRight, Info } from "lucide-react"
+import { Loader2, Activity, Zap, CheckCircle2, TrendingDown, Lightbulb, ArrowRight, Info, Printer, Download } from "lucide-react"
 import { toast } from "sonner"
 import { ActivatedSludgeDigitalTwinDialog } from "@/components/activated-sludge-digital-twin-dialog"
 import { BiofilterDigitalTwinDialog } from "@/components/biofilter-digital-twin-dialog"
@@ -206,7 +206,8 @@ export default function BiologicalProcessPage() {
         Q_bio_mld: lastSecondaryPayload.Q_bio_mld,
         temp_C: lastSecondaryPayload.temp_C,
         pH: lastSecondaryPayload.pH,
-        TSS_in_bio_mgL: lastSecondaryPayload.TSS_in_bio_mgL,
+        // Using TSS_in_bio_mgL from payload instead of TDS_in_bio_mgL which was likely a typo in the original template
+        TDS_in_bio_mgL: lastSecondaryPayload.TSS_in_bio_mgL, 
         BOD5_in_bio_mgL: lastSecondaryPayload.BOD5_in_bio_mgL,
         COD_in_bio_mgL: lastSecondaryPayload.COD_in_bio_mgL,
         NH4_in_mgL: lastSecondaryPayload.NH4_in_mgL,
@@ -250,9 +251,12 @@ export default function BiologicalProcessPage() {
 
         if (Array.isArray(candidates) && candidates.length > 0) {
             if (typeof window !== "undefined") {
-                // Save to 'primary_optimize_result' so the AI page (which reads this key) works immediately.
-                localStorage.setItem("primary_optimize_result", JSON.stringify(optimizeResult.data));
-                localStorage.setItem("primary_optimize_request", JSON.stringify(optimizePayload));
+                // 1. SET THE SOURCE FLAG TO SECONDARY (Crucial Fix)
+                localStorage.setItem("optimization_source", "secondary");
+
+                // 2. Save result (using secondary key)
+                localStorage.setItem("secondary_optimize_result", JSON.stringify(optimizeResult.data));
+                localStorage.setItem("secondary_optimize_request", JSON.stringify(optimizePayload));
                 
                 toast.success(`Found ${candidates.length} optimized biological configurations! Redirecting...`);
                 
@@ -280,16 +284,116 @@ export default function BiologicalProcessPage() {
     }
   }
 
+  // --- Print / PDF Handler (Dependency Free) ---
+  const handlePrintReport = () => {
+    if (!simulationResults) {
+        toast.error("Please run the simulation first.");
+        return;
+    }
+    // Browser native print will generate the PDF
+    window.print();
+  }
+
+  // --- New CSV Download Handler ---
+  const handleDownloadCSV = () => {
+    if (!simulationResults || !simulationResults.outputs) {
+        toast.error("No simulation results available to download.");
+        return;
+    }
+
+    const outputs = simulationResults.outputs;
+    
+    // Define all parameters to be included in the CSV with their friendly names and units
+    const parameters = [
+        // Influent Data (Using data stored in state for consistency)
+        { key: 'Q_mld', name: 'Flow Rate (Q)', value: lastSecondaryPayload?.Q_bio_mld || 15.0, unit: 'MLD' },
+        { key: 'BOD_in', name: 'BOD Initial (Post-Primary)', value: afterPrimary.BOD, unit: 'mg/L' },
+        { key: 'COD_in', name: 'COD Initial (Post-Primary)', value: afterPrimary.COD, unit: 'mg/L' },
+        { key: 'NH4_in', name: 'NH4 Initial (Post-Primary)', value: lastSecondaryPayload?.NH4_in_mgL || 35.0, unit: 'mg/L' },
+        { key: 'NO3_in', name: 'NO3 Initial (Post-Primary)', value: afterPrimary.nitrates, unit: 'mg/L' },
+        
+        // AS Configuration
+        ...activatedSludgeParams.map(p => ({ key: `AS_Config_${p.name.split(' ')[0]}`, name: `AS - ${p.name}`, value: p.value, unit: p.unit })),
+        
+        // Biofilter Configuration
+        ...biofilterParams.map(p => ({ key: `BF_Config_${p.name.split(' ')[0]}`, name: `BF - ${p.name}`, value: p.value, unit: p.unit })),
+
+        // AS Results
+        { key: 'BOD_eff_AS_pct', name: 'BOD Removal Efficiency (AS)', value: outputs.BOD_eff_AS_pct, unit: '%' },
+        { key: 'COD_eff_AS_pct', name: 'COD Removal Efficiency (AS)', value: outputs.COD_eff_AS_pct, unit: '%' },
+        { key: 'NH4_eff_AS_pct', name: 'NH4 Removal Efficiency (AS)', value: outputs.NH4_eff_AS_pct, unit: '%' },
+        { key: 'BOD_after_AS_mgL', name: 'BOD Concentration After AS', value: outputs.BOD_after_AS_mgL, unit: 'mg/L' },
+        { key: 'COD_after_AS_mgL', name: 'COD Concentration After AS', value: outputs.COD_after_AS_mgL, unit: 'mg/L' },
+        { key: 'NH4_after_AS_mgL', name: 'NH4 Concentration After AS', value: outputs.NH4_after_AS_mgL, unit: 'mg/L' },
+        { key: 'ASP_energy_kwh_day', name: 'Energy Consumption (AS)', value: outputs.ASP_energy_kwh_day, unit: 'kWh/day' },
+        
+        // Biofilter Results
+        { key: 'NH4_eff_bio_pct', name: 'NH4 Removal Efficiency (Biofilter)', value: outputs.NH4_eff_bio_pct, unit: '%' },
+        { key: 'BOD_polish_eff_pct', name: 'BOD Polishing Removal Eff', value: outputs.BOD_polish_eff_pct, unit: '%' },
+        { key: 'COD_polish_eff_pct', name: 'COD Polishing Removal Eff', value: outputs.COD_polish_eff_pct, unit: '%' },
+        { key: 'NO3_reduction_eff_pct', name: 'NO3 Reduction Efficiency', value: outputs.NO3_reduction_eff_pct, unit: '%' },
+        { key: 'biofilter_energy_kwh_day', name: 'Energy Consumption (Biofilter)', value: outputs.biofilter_energy_kwh_day, unit: 'kWh/day' },
+
+        // Final/Total Results
+        { key: 'BOD_total_eff_pct', name: 'Total BOD Removal Efficiency', value: outputs.BOD_total_eff_pct, unit: '%' },
+        { key: 'COD_total_eff_pct', name: 'Total COD Removal Efficiency', value: outputs.COD_total_eff_pct, unit: '%' },
+        { key: 'NH4_total_eff_pct', name: 'Total NH4 Removal Efficiency', value: outputs.NH4_total_eff_pct, unit: '%' },
+        { key: 'system_efficiency_pct', name: 'Overall System Efficiency', value: outputs.system_efficiency_pct, unit: '%' },
+        { key: 'oxygen_utilization_pct', name: 'Oxygen Utilization Efficiency', value: outputs.oxygen_utilization_pct, unit: '%' },
+        { key: 'total_bio_energy_kwh_day', name: 'Total Biological Energy Consumption', value: outputs.total_bio_energy_kwh_day, unit: 'kWh/day' },
+        
+        // Final Effluent Quality
+        { key: 'BOD_final_bio_mgL', name: 'BOD Final Concentration', value: outputs.BOD_final_bio_mgL, unit: 'mg/L' },
+        { key: 'COD_final_bio_mgL', name: 'COD Final Concentration', value: outputs.COD_final_bio_mgL, unit: 'mg/L' },
+        { key: 'NH4_final_mgL', name: 'NH4 Final Concentration', value: outputs.NH4_final_mgL, unit: 'mg/L' },
+        { key: 'NO3_final_mgL', name: 'NO3 Final Concentration', value: outputs.NO3_final_mgL, unit: 'mg/L' },
+    ];
+    
+    // Create CSV content
+    const csvHeader = ["Parameter", "Value", "Unit"];
+    const csvRows = parameters.map(p => {
+        const val = typeof p.value === 'number' ? p.value.toFixed(4) : p.value;
+        return [p.name, val, p.unit].join(",");
+    });
+
+    const csvContent = "data:text/csv;charset=utf-8," 
+        + csvHeader.join(",") + "\n"
+        + csvRows.join("\n");
+
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", "biological_simulation_report.csv");
+    document.body.appendChild(link); // Required for Firefox
+    link.click();
+    document.body.removeChild(link);
+    
+    toast.info("Simulation data downloaded as CSV.");
+  };
+
   return (
-    <div className="min-h-screen bg-gradient-to-b from-background via-card/20 to-background">
-      <Header />
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <ProgressIndicator stages={treatmentStages} currentStageId="biological" />
+    <div className="min-h-screen bg-gradient-to-b from-background via-card/20 to-background print:bg-white print:from-white print:to-white">
+      <div className="print:hidden">
+        <Header />
+      </div>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 print:p-0 print:max-w-none">
+        
+        {/* Printable Title Block */}
+        <div className="hidden print:block mb-8 border-b pb-4">
+            <h1 className="text-3xl font-bold text-gray-900">Biological Treatment Simulation Report</h1>
+            <p className="text-gray-500 mt-2">Generated on {new Date().toLocaleString()}</p>
+        </div>
+
+        {/* Progress Indicator - Hide on Print */}
+        <div className="print:hidden">
+            <ProgressIndicator stages={treatmentStages} currentStageId="biological" />
+        </div>
 
         {/* Hero Section */}
-        <Card className="glass-effect p-8 border-border/50 mb-12 overflow-hidden">
+        <Card className="glass-effect p-8 border-border/50 mb-12 overflow-hidden print:border print:shadow-none print:break-inside-avoid">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-            <div className="relative h-80 rounded-lg overflow-hidden">
+            <div className="relative h-80 rounded-lg overflow-hidden print:hidden">
               <img
                 src="/activated-sludge-aeration-tank-biological-wastewat.jpg"
                 alt="Biological Treatment Aeration Tank"
@@ -297,37 +401,37 @@ export default function BiologicalProcessPage() {
               />
             </div>
             <div>
-              <h1 className="text-4xl font-bold mb-4 bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent">
+              <h1 className="text-4xl font-bold mb-4 bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent print:text-black print:bg-none">
                 Secondary Treatment
               </h1>
-              <p className="text-lg text-muted-foreground mb-6">
+              <p className="text-lg text-muted-foreground mb-6 print:text-gray-700">
                 Secondary treatment uses microorganisms to consume dissolved organic matter and nutrients. Activated
                 sludge processes and biofilters remove BOD, COD, and nitrogen compounds biologically.
               </p>
               <div className="flex gap-4">
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-accent">
+                <div className="text-center print:border print:p-2 print:rounded">
+                  <div className="text-3xl font-bold text-accent print:text-black">
                     {simulationResults?.outputs?.BOD_total_eff_pct 
                       ? `${simulationResults.outputs.BOD_total_eff_pct.toFixed(1)}%` 
                       : "85-95%"}
                   </div>
-                  <div className="text-xs text-muted-foreground">BOD Removal</div>
+                  <div className="text-xs text-muted-foreground print:text-gray-600">BOD Removal</div>
                 </div>
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-accent">
+                <div className="text-center print:border print:p-2 print:rounded">
+                  <div className="text-3xl font-bold text-accent print:text-black">
                     {simulationResults?.outputs?.NH4_total_eff_pct 
                       ? `${simulationResults.outputs.NH4_total_eff_pct.toFixed(1)}%` 
                       : "75-90%"}
                   </div>
-                  <div className="text-xs text-muted-foreground">NH4 Reduction</div>
+                  <div className="text-xs text-muted-foreground print:text-gray-600">NH4 Reduction</div>
                 </div>
               </div>
             </div>
           </div>
         </Card>
 
-        {/* Overview */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-12">
+        {/* Overview - Hide on Print */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-12 print:hidden">
           <Card className="glass-effect p-6 border-border/50">
             <div className="text-sm text-muted-foreground mb-2">Secondary Treatment 1</div>
             <div className="text-2xl font-bold text-primary mb-1">Activated Sludge</div>
@@ -340,8 +444,8 @@ export default function BiologicalProcessPage() {
           </Card>
         </div>
 
-        {/* Visual Representation Section for Biological Processes */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
+        {/* Visual Representation Section for Biological Processes - Hide on Print */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12 print:hidden">
           <Card className="glass-effect p-6 border-border/50">
             <div className="relative h-56 rounded-lg overflow-hidden mb-4">
               <img
@@ -374,7 +478,7 @@ export default function BiologicalProcessPage() {
         </div>
 
         {/* Before/After Comparison */}
-        <Card className="glass-effect p-8 border-border/50 mb-12">
+        <Card className="glass-effect p-8 border-border/50 mb-12 print:shadow-none print:border print:break-inside-avoid">
           <WaterQualityComparison
             title="Secondary Treatment: Before → After Comparison"
             beforeData={afterPrimary}
@@ -383,8 +487,23 @@ export default function BiologicalProcessPage() {
           />
         </Card>
 
-        {/* Biological Treatment Parameters */}
-        <div className="mb-6">
+        {/* Configuration Summary - PRINT ONLY */}
+        <div className="hidden print:block mb-8">
+            <h3 className="text-xl font-bold mb-4">Operational Configuration</h3>
+            <div className="grid grid-cols-2 gap-4 text-sm">
+                <div className="border p-4">
+                    <h4 className="font-bold mb-2">Activated Sludge</h4>
+                    {activatedSludgeParams.map(p => <div key={p.name} className="flex justify-between border-b py-1"><span>{p.name}</span><span>{p.value} {p.unit}</span></div>)}
+                </div>
+                <div className="border p-4">
+                    <h4 className="font-bold mb-2">Biofilter</h4>
+                    {biofilterParams.map(p => <div key={p.name} className="flex justify-between border-b py-1"><span>{p.name}</span><span>{p.value} {p.unit}</span></div>)}
+                </div>
+            </div>
+        </div>
+
+        {/* Biological Treatment Parameters - Hide on Print */}
+        <div className="mb-6 print:hidden">
           <Card className="glass-effect p-6 border-border/50">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-bold">Secondary Treatment Parameters</h2>
@@ -407,58 +526,84 @@ export default function BiologicalProcessPage() {
         {/* === SIMULATION RESULTS VISUALIZATION === */}
         {simulationResults && (
           <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700">
-            <Card className="glass-effect p-6 border-primary/20 bg-primary/5">
-              <h3 className="text-xl font-bold mb-6 flex items-center gap-2 text-primary">
-                <Activity className="w-6 h-6" /> 
-                Simulation Results Summary
-              </h3>
+            <Card className="glass-effect p-6 border-primary/20 bg-primary/5 print:bg-white print:border-gray-200 print:shadow-none print:break-inside-avoid">
+              
+              {/* --- HEADER WITH DOWNLOAD BUTTONS --- */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-4">
+                <h3 className="text-xl font-bold flex items-center gap-2 text-primary print:text-black">
+                  <Activity className="w-6 h-6 print:hidden" /> 
+                  Simulation Results Summary
+                </h3>
+
+                {/* Updated Download Buttons Group */}
+                <div className="flex gap-3"> 
+                    <Button 
+                        onClick={handleDownloadCSV} 
+                        variant="outline" 
+                        size="sm" 
+                        className="gap-2 border-primary/30 hover:bg-primary/10 print:hidden"
+                    >
+                        <Download className="w-4 h-4" />
+                        Download CSV
+                    </Button>
+                    <Button 
+                        onClick={handlePrintReport} 
+                        variant="outline" 
+                        size="sm" 
+                        className="gap-2 border-primary/30 hover:bg-primary/10 print:hidden"
+                    >
+                        <Printer className="w-4 h-4" />
+                        Print / Save as PDF
+                    </Button>
+                </div>
+              </div>
               
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">ASP BOD Removal</div>
-                  <div className="text-2xl font-bold text-foreground">
+                  <div className="text-2xl font-bold text-foreground print:text-black">
                     {simulationResults.outputs?.BOD_eff_AS_pct?.toFixed(1)}%
                   </div>
                   <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3 text-green-500"/> Target: &gt;85%
+                    <CheckCircle2 className="w-3 h-3 text-green-500 print:hidden"/> Target: &gt;85%
                   </div>
                 </div>
 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">ASP NH4 Removal</div>
-                  <div className="text-2xl font-bold text-foreground">
+                  <div className="text-2xl font-bold text-foreground print:text-black">
                     {simulationResults.outputs?.NH4_eff_AS_pct?.toFixed(1)}%
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">Aeration Tank</div>
                 </div>
 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">Biofilter NH4 Rem.</div>
-                  <div className="text-2xl font-bold text-foreground">
+                  <div className="text-2xl font-bold text-foreground print:text-black">
                     {simulationResults.outputs?.NH4_eff_bio_pct?.toFixed(1)}%
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">Nitrification</div>
                 </div>
 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">Total Energy</div>
-                  <div className="text-2xl font-bold text-yellow-500 flex items-center gap-1">
-                    {simulationResults.outputs?.total_bio_energy_kwh_day?.toFixed(1)} <Zap className="w-4 h-4"/>
+                  <div className="text-2xl font-bold text-yellow-500 flex items-center gap-1 print:text-black">
+                    {simulationResults.outputs?.total_bio_energy_kwh_day?.toFixed(1)} <Zap className="w-4 h-4 print:hidden"/>
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">kWh / day</div>
                 </div>
 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">Total BOD Removal</div>
-                  <div className="text-2xl font-bold text-secondary">
+                  <div className="text-2xl font-bold text-secondary print:text-black">
                     {simulationResults.outputs?.BOD_total_eff_pct?.toFixed(1)}%
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">Combined Efficiency</div>
                 </div>
 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50 print:bg-white print:border-gray-300">
                   <div className="text-sm text-muted-foreground mb-1">Total NH4 Removal</div>
-                  <div className="text-2xl font-bold text-secondary">
+                  <div className="text-2xl font-bold text-secondary print:text-black">
                     {simulationResults.outputs?.NH4_total_eff_pct?.toFixed(1)}%
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">Combined Efficiency</div>
@@ -468,9 +613,9 @@ export default function BiologicalProcessPage() {
           </div>
         )}
 
-        {/* --- AI OPTIMIZER HANDOFF SECTION (Secondary) --- */}
+        {/* --- AI OPTIMIZER HANDOFF SECTION (Secondary) - Hide on Print --- */}
         {simulationResults && (
-          <Card className="glass-effect p-6 border-dashed border-accent/60 bg-accent/5 mb-12">
+          <Card className="glass-effect p-6 border-dashed border-accent/60 bg-accent/5 mb-12 print:hidden">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <div>
                 <h3 className="text-lg font-semibold mb-1 flex items-center gap-2">
@@ -517,8 +662,8 @@ export default function BiologicalProcessPage() {
           </Card>
         )}
 
-        {/* Activated Sludge */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
+        {/* Activated Sludge - Hide on Print (Interactive) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12 print:hidden">
           <div className="space-y-6">
             <ProcessSimulator
               title="Activated Sludge Process"
@@ -577,8 +722,8 @@ export default function BiologicalProcessPage() {
         </Card>
         </div>
 
-        {/* Biofilter */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
+        {/* Biofilter - Hide on Print (Interactive) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12 print:hidden">
           <Card className="glass-effect p-6 border-border/50 bg-gradient-to-br from-secondary/5 to-accent/5">
             <div className="flex items-start justify-between mb-4">
                 <div>
@@ -637,8 +782,8 @@ export default function BiologicalProcessPage() {
           </div>
         </div>
 
-        {/* RUN SIMULATION BUTTON */}
-        <div className="flex justify-center mb-12">
+        {/* RUN SIMULATION BUTTON - Hide on Print */}
+        <div className="flex justify-center mb-12 print:hidden">
             <Button 
                 onClick={handleRunSimulation} 
                 className="bg-primary hover:bg-primary/90 text-lg px-8 py-6 rounded-xl shadow-lg hover:shadow-xl transition-all"
@@ -655,10 +800,10 @@ export default function BiologicalProcessPage() {
             </Button>
         </div>
 
-        {/* --- DYNAMIC RECOMMENDATIONS CARD (MOVED HERE) --- */}
+        {/* --- DYNAMIC RECOMMENDATIONS CARD --- */}
         {simulationResults && (
-            <Card className="glass-effect p-8 border-border/50 border-accent/30 bg-accent/5 mb-12">
-            <h3 className="text-lg font-semibold mb-4 text-accent flex items-center gap-2">
+            <Card className="glass-effect p-8 border-border/50 border-accent/30 bg-accent/5 mb-12 print:border-gray-200 print:shadow-none print:break-inside-avoid">
+            <h3 className="text-lg font-semibold mb-4 text-accent flex items-center gap-2 print:text-black">
                 <Lightbulb className="w-5 h-5" />
                 AI Optimization Recommendations
             </h3>
@@ -667,16 +812,16 @@ export default function BiologicalProcessPage() {
                 <div className="grid gap-6 md:grid-cols-2">
                     {Object.entries(simulationResults.recommendations).map(([key, messages]: [string, any]) => (
                     <div key={key} className="space-y-2">
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                            <div className="h-1.5 w-1.5 rounded-full bg-accent/50"></div>
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2 print:text-gray-600">
+                            <div className="h-1.5 w-1.5 rounded-full bg-accent/50 print:bg-gray-400"></div>
                             {key.replace(/_/g, ' ')}
                         </h4>
-                        <ul className="space-y-2 bg-card/30 p-3 rounded-lg border border-border/50">
+                        <ul className="space-y-2 bg-card/30 p-3 rounded-lg border border-border/50 print:border-none print:p-0">
                         {Array.isArray(messages) && messages.length > 0 ? (
                             messages.map((msg: string, i: number) => (
                             <li key={i} className="flex gap-3 text-sm">
-                                <span className="text-accent mt-0.5 font-bold">→</span>
-                                <span className="text-foreground/90 leading-relaxed">{msg}</span>
+                                <span className="text-accent mt-0.5 font-bold print:text-black">→</span>
+                                <span className="text-foreground/90 leading-relaxed print:text-black">{msg}</span>
                             </li>
                             ))
                         ) : (
@@ -694,8 +839,8 @@ export default function BiologicalProcessPage() {
             </Card>
         )}
 
-        {/* Navigation */}
-        <div className="flex justify-between">
+        {/* Navigation - Hide on Print */}
+        <div className="flex justify-between mt-12 print:hidden">
           <Button asChild variant="outline" className="border-border hover:bg-card bg-transparent">
             <Link href="/primary-treatment">
               ← Back to Primary Treatment

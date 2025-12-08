@@ -24,7 +24,6 @@ export const metadata: Metadata = {
   title: "AquaSmart Sim - AI Harvesters | Smart India Hackathon 2025",
   description:
     "AI-driven water treatment simulation and optimization platform by AI Harvesters team for Smart India Hackathon 2025",
-  generator: "v0.app",
   icons: {
     icon: [
       {
