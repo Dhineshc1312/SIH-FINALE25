@@ -51,6 +51,12 @@ export function Header() {
           <Link href="/tertiary-systems" className="text-sm font-medium hover:text-primary transition-colors">
             Tertiary
           </Link>
+          <Link href="/environmental-impact" className="text-sm font-medium hover:text-primary transition-colors">
+            Environment
+          </Link>
+          <Link href="/ai-optimizer" className="text-sm font-medium hover:text-primary transition-colors">
+            AI Optimizer
+          </Link>
           <Link href="/sludge" className="text-sm font-medium hover:text-primary transition-colors">
             Sludge
           </Link>
