@@ -1003,19 +1003,9 @@ export default function BiologicalProcessPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                {/* 👉 NEW: Total Energy Consumption */}
-<div className="bg-card/50 p-4 rounded-lg border border-border/50">
-  <div className="text-sm text-muted-foreground mb-1">Total Energy</div>
-  <div className="text-2xl font-bold text-foreground">
-    {simulationResults.outputs?.total_energy_kWh !== undefined
-      ? `${simulationResults.outputs.total_energy_kWh.toFixed(2)} kWh/day`
-      : "--"}
-  </div>
-</div>
+             
 
 
-              </div>
             </Card>
           </div>
         )}
