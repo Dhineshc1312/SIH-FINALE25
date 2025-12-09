@@ -1378,9 +1378,148 @@ const handleAutoGenerate = async () => {
         </Card>
 
         {/* === SIMULATION RESULTS VISUALIZATION === */}
-        
+        {simulationResults && (
+          <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700">
+            <Card className="glass-effect p-6 border-primary/20 bg-primary/5">
+             
+              {/* --- HEADER WITH DOWNLOAD BUTTONS --- */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-4">
+                <h3 className="text-xl font-bold flex items-center gap-2 text-primary">
+                  <Activity className="w-6 h-6" />
+                  Simulation Results Summary
+                </h3>
+               
+                <div className="flex gap-2">
+                    <Button
+                        onClick={handleDownloadExcel}
+                        variant="outline"
+                        size="sm"
+                        className="gap-2 border-green-500/30 hover:bg-green-500/10 text-green-700 dark:text-green-400"
+                    >
+                        <FileSpreadsheet className="w-4 h-4" />
+                        Export Excel
+                    </Button>
+                   
+                    <Button
+                        onClick={handleDownloadPDF}
+                        variant="outline"
+                        size="sm"
+                        className="gap-2 border-primary/30 hover:bg-primary/10"
+                    >
+                        <FileDown className="w-4 h-4" />
+                        Download PDF
+                    </Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                  <div className="text-sm text-muted-foreground mb-1">Screening Efficiency</div>
+                  <div className="text-2xl font-bold text-foreground">
+                    {simulationResults.screen_TSS_removal_eff_pct?.toFixed(1)}%
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3 text-green-500" /> Target: &gt;60%
+                  </div>
+                </div>
+
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                  <div className="text-sm text-muted-foreground mb-1">Grit Removal</div>
+                  <div className="text-2xl font-bold text-foreground">
+                    {simulationResults.grit_removal_eff_pct?.toFixed(1)}%
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3 text-green-500" /> Target: &gt;90%
+                  </div>
+                </div>
+
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                  <div className="text-sm text-muted-foreground mb-1">Sedimentation Eff.</div>
+                  <div className="text-2xl font-bold text-foreground">
+                    {simulationResults.sed_TSS_removal_eff_pct?.toFixed(1)}%
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-1">Clarifier Performance</div>
+                </div>
+
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                  <div className="text-sm text-muted-foreground mb-1">DAF Efficiency</div>
+                  <div className="text-2xl font-bold text-foreground">
+                    {simulationResults.daf_TSS_removal_eff_pct?.toFixed(1)}%
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-1">Flotation Performance</div>
+                </div>
+
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                  <div className="text-sm text-muted-foreground mb-1">Final BOD</div>
+                  <div className="text-2xl font-bold text-secondary">
+                    {simulationResults.BOD5_final_mgL?.toFixed(1)} <span className="text-sm font-normal">mg/L</span>
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
+                    <TrendingDown className="w-3 h-3" /> Reduced from {inputWaterQuality.BOD}
+                  </div>
+                </div>
+
+                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
+                  <div className="text-sm text-muted-foreground mb-1">Final COD</div>
+                  <div className="text-2xl font-bold text-secondary">
+                    {simulationResults.COD_final_mgL?.toFixed(1)} <span className="text-sm font-normal">mg/L</span>
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
+                    <TrendingDown className="w-3 h-3" /> Reduced from {inputWaterQuality.COD}
+                  </div>
+                </div>
+              </div>
+            </Card>
+          </div>
+        )}
         {/* --- AI OPTIMIZER HANDOFF SECTION (Primary) --- */}
-        
+        {simulationResults && (
+          <Card className="glass-effect p-6 border-dashed border-accent/60 bg-accent/5 mb-12">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold mb-1 flex items-center gap-2">
+                  <Lightbulb className="w-5 h-5 text-accent" />
+                  Further Optimization with AI Optimizer
+                </h3>
+                <p className="text-sm text-muted-foreground">
+                  Use the current primary treatment configuration as a starting point and let the{" "}
+                  <span className="font-medium">AI Optimizer</span> search for{" "}
+                  <span className="font-medium">balanced / energy / efficiency</span> optimal settings.
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                <select
+                  value={optimizationMode}
+                  onChange={(e) =>
+                    setOptimizationMode(e.target.value as "balanced" | "energy" | "efficiency")
+                  }
+                  className="text-sm rounded-md border border-border bg-background px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
+                >
+                  <option value="balanced">Balanced (default)</option>
+                  <option value="energy">Energy Optimized</option>
+                  <option value="efficiency">Max Efficiency</option>
+                </select>
+
+                <div className="flex gap-2">
+                  <Button
+                    onClick={handleOptimizePrimary}
+                    disabled={isOptimizing || !lastPrimaryPayload}
+                    className="whitespace-nowrap"
+                  >
+                    {isOptimizing ? "Sending..." : "Send to AI Optimizer"}
+                  </Button>
+
+                  <Button asChild variant="outline" className="whitespace-nowrap">
+                    <Link href="/ai-optimizer">
+                      Open AI Optimizer
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </Card>
+        )}
 
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
@@ -1669,100 +1808,6 @@ const handleAutoGenerate = async () => {
             )}
           </Button>
         </div>
-        {simulationResults && (
-          <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700">
-            <Card className="glass-effect p-6 border-primary/20 bg-primary/5">
-             
-              {/* --- HEADER WITH DOWNLOAD BUTTONS --- */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-4">
-                <h3 className="text-xl font-bold flex items-center gap-2 text-primary">
-                  <Activity className="w-6 h-6" />
-                  Simulation Results Summary
-                </h3>
-               
-                <div className="flex gap-2">
-                    <Button
-                        onClick={handleDownloadExcel}
-                        variant="outline"
-                        size="sm"
-                        className="gap-2 border-green-500/30 hover:bg-green-500/10 text-green-700 dark:text-green-400"
-                    >
-                        <FileSpreadsheet className="w-4 h-4" />
-                        Export Excel
-                    </Button>
-                   
-                    <Button
-                        onClick={handleDownloadPDF}
-                        variant="outline"
-                        size="sm"
-                        className="gap-2 border-primary/30 hover:bg-primary/10"
-                    >
-                        <FileDown className="w-4 h-4" />
-                        Download PDF
-                    </Button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-                  <div className="text-sm text-muted-foreground mb-1">Screening Efficiency</div>
-                  <div className="text-2xl font-bold text-foreground">
-                    {simulationResults.screen_TSS_removal_eff_pct?.toFixed(1)}%
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3 text-green-500" /> Target: &gt;60%
-                  </div>
-                </div>
-
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-                  <div className="text-sm text-muted-foreground mb-1">Grit Removal</div>
-                  <div className="text-2xl font-bold text-foreground">
-                    {simulationResults.grit_removal_eff_pct?.toFixed(1)}%
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3 text-green-500" /> Target: &gt;90%
-                  </div>
-                </div>
-
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-                  <div className="text-sm text-muted-foreground mb-1">Sedimentation Eff.</div>
-                  <div className="text-2xl font-bold text-foreground">
-                    {simulationResults.sed_TSS_removal_eff_pct?.toFixed(1)}%
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1">Clarifier Performance</div>
-                </div>
-
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-                  <div className="text-sm text-muted-foreground mb-1">DAF Efficiency</div>
-                  <div className="text-2xl font-bold text-foreground">
-                    {simulationResults.daf_TSS_removal_eff_pct?.toFixed(1)}%
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1">Flotation Performance</div>
-                </div>
-
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-                  <div className="text-sm text-muted-foreground mb-1">Final BOD</div>
-                  <div className="text-2xl font-bold text-secondary">
-                    {simulationResults.BOD5_final_mgL?.toFixed(1)} <span className="text-sm font-normal">mg/L</span>
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                    <TrendingDown className="w-3 h-3" /> Reduced from {inputWaterQuality.BOD}
-                  </div>
-                </div>
-
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-                  <div className="text-sm text-muted-foreground mb-1">Final COD</div>
-                  <div className="text-2xl font-bold text-secondary">
-                    {simulationResults.COD_final_mgL?.toFixed(1)} <span className="text-sm font-normal">mg/L</span>
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                    <TrendingDown className="w-3 h-3" /> Reduced from {inputWaterQuality.COD}
-                  </div>
-                </div>
-              </div>
-            </Card>
-          </div>
-        )}
         {/* ML Recommendations (Dynamic) */}
         <Card className="glass-effect p-8 border-border/50 border-accent/30 bg-accent/5 mt-12">
           <h3 className="text-lg font-semibold mb-4 text-accent flex items-center gap-2">
@@ -1798,54 +1843,54 @@ const handleAutoGenerate = async () => {
             </div>
           )}
         </Card>
-{simulationResults && (
-          <Card className="glass-effect p-6 border-dashed border-accent/60 bg-accent/5 mb-12">
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-              <div>
-                <h3 className="text-lg font-semibold mb-1 flex items-center gap-2">
-                  <Lightbulb className="w-5 h-5 text-accent" />
-                  Further Optimization with AI Optimizer
-                </h3>
-                <p className="text-sm text-muted-foreground">
-                  Use the current primary treatment configuration as a starting point and let the{" "}
-                  <span className="font-medium">AI Optimizer</span> search for{" "}
-                  <span className="font-medium">balanced / energy / efficiency</span> optimal settings.
-                </p>
+
+        {/* Process Flow Diagram */}
+        <Card className="glass-effect p-8 border-border/50 mt-12">
+          <h2 className="text-xl font-bold mb-8">Process Flow Overview</h2>
+          <div className="flex items-center justify-between flex-wrap gap-4">
+            <div className="flex items-center gap-2">
+              <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-primary to-accent flex items-center justify-center text-foreground font-bold">
+                1
               </div>
-
-              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
-                <select
-                  value={optimizationMode}
-                  onChange={(e) =>
-                    setOptimizationMode(e.target.value as "balanced" | "energy" | "efficiency")
-                  }
-                  className="text-sm rounded-md border border-border bg-background px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
-                >
-                  <option value="balanced">Balanced (default)</option>
-                  <option value="energy">Energy Optimized</option>
-                  <option value="efficiency">Max Efficiency</option>
-                </select>
-
-                <div className="flex gap-2">
-                  <Button
-                    onClick={handleOptimizePrimary}
-                    disabled={isOptimizing || !lastPrimaryPayload}
-                    className="whitespace-nowrap"
-                  >
-                    {isOptimizing ? "Sending..." : "Send to AI Optimizer"}
-                  </Button>
-
-                  <Button asChild variant="outline" className="whitespace-nowrap">
-                    <Link href="/ai-optimizer">
-                      Open AI Optimizer
-                    </Link>
-                  </Button>
-                </div>
-              </div>
+              <span className="text-sm font-medium">Raw Water Intake</span>
             </div>
-          </Card>
-        )}
-        
+            <div className="hidden sm:block flex-1 h-1 bg-gradient-to-r from-primary to-secondary mx-2" />
+            <div className="flex items-center gap-2">
+              <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-foreground font-bold">
+                2
+              </div>
+              <span className="text-sm font-medium">Screening</span>
+            </div>
+            <div className="hidden sm:block flex-1 h-1 bg-gradient-to-r from-secondary to-accent mx-2" />
+            <div className="flex items-center gap-2">
+              <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-secondary to-accent flex items-center justify-center text-foreground font-bold">
+                3
+              </div>
+              <span className="text-sm font-medium">Grit Removal</span>
+            </div>
+            <div className="hidden sm:block flex-1 h-1 bg-gradient-to-r from-accent to-green-500 mx-2" />
+            <div className="flex items-center gap-2">
+              <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-accent to-green-500 flex items-center justify-center text-foreground font-bold">
+                4
+              </div>
+              <span className="text-sm font-medium">Sedimentation</span>
+            </div>
+            <div className="hidden sm:block flex-1 h-1 bg-gradient-to-r from-green-500 to-emerald-500 mx-2" />
+            <div className="flex items-center gap-2">
+              <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-green-500 to-emerald-500 flex items-center justify-center text-foreground font-bold">
+                5
+              </div>
+              <span className="text-sm font-medium">Flotation</span>
+            </div>
+            <div className="hidden sm:block flex-1 h-1 bg-gradient-to-r from-emerald-500 to-cyan-500 mx-2" />
+            <div className="flex items-center gap-2">
+              <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center text-foreground font-bold">
+                6
+              </div>
+              <span className="text-sm font-medium">Secondary Treatment</span>
+            </div>
+          </div>
+        </Card>
 
         {/* Navigation */}
         <div className="flex justify-between mt-12">
