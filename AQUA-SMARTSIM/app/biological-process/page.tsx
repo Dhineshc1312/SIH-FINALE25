@@ -1003,9 +1003,7 @@ export default function BiologicalProcessPage() {
                 </div>
               </div>
 
-             
-
-
+              
             </Card>
           </div>
         )}
