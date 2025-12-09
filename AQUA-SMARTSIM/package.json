@@ -48,6 +48,7 @@
     "date-fns": "4.1.0",
     "embla-carousel-react": "latest",
     "firebase": "latest",
+    "framer-motion": "^12.23.25",
     "input-otp": "latest",
     "jspdf": "^3.0.4",
     "jspdf-autotable": "^5.0.2",
