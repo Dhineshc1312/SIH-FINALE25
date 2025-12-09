@@ -35,12 +35,9 @@ TERTIARY_OPTIMIZE_URL = "https://qua-api-server.onrender.com/tertiary_optimize"
 EXTERNAL_SENSOR_URL = "https://api-influent.onrender.com/influent"
 
 # --- MONGODB CLOUD CONFIGURATION ---
-MONGO_URL = "mongodb+srv://sih_waste_water-treatment:N7hXIMLBW2p8mGnV@wastewatertreatment.doh500m.mongodb.net/?appName=Wastewatertreatment"
+MONGO_URL = os.getenv("MONGO_URL") 
+SECRET_KEY = os.getenv("SECRET_KEY")
 DB_NAME = "wastewater_db"
-
-# Security Configuration
-SECRET_KEY = "CHANGE_THIS_TO_A_SUPER_SECRET_STRING"
-ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 300
 
 app = FastAPI(title="Wastewater Validation API", version="3.7.0")
