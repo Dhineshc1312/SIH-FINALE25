@@ -230,14 +230,14 @@
                   </motion.div>
 
                   <motion.h1
-                    variants={fadeInUp}
-                    className="text-5xl sm:text-6xl lg:text-7xl font-bold leading-[1.1] tracking-tight"
-                  >
-                    Recover & Reuse
-                    <span className="block mt-3 gradient-text bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-500">
-                      Fresh Water Resources
-                    </span>
-                  </motion.h1>
+                variants={fadeInUp}
+                className="text-5xl sm:text-6xl lg:text-7xl font-bold leading-[1.1] tracking-tight"
+              >
+                Recover & Reuse
+                <span className="block mt-3 gradient-text bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-500">
+                  Fresh Water Resources
+                </span>
+              </motion.h1>
 
                   <motion.p variants={fadeInUp} className="text-xl text-muted-foreground leading-relaxed max-w-2xl">
                     Transform wastewater into valuable freshwater for agriculture, industry, and potable applications
