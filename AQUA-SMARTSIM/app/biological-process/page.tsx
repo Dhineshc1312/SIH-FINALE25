@@ -1014,75 +1014,7 @@ export default function BiologicalProcessPage() {
   </div>
 </div>
 
-{/* 👉 NEW: Estimated CO₂ Emissions */}
-<div className="bg-card/50 p-4 rounded-lg border border-border/50">
-  <div className="text-sm text-muted-foreground mb-1">CO₂ Emissions</div>
-  <div className="text-2xl font-bold text-foreground">
-    {simulationResults.outputs?.co2_emissions_kg !== undefined
-      ? `${simulationResults.outputs.co2_emissions_kg.toFixed(2)} kg CO₂e/day`
-      : "--"}
-  </div>
-</div>
 
-                <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-    <div className="text-sm text-muted-foreground mb-1">ASP BOD Removal</div>
-    <div className="text-2xl font-bold text-foreground">
-      {simulationResults.outputs?.BOD_eff_AS_pct?.toFixed(2)}%
-      </div>
-  </div>
-
-  {/* ASP COD Removal */}
-  <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-    <div className="text-sm text-muted-foreground mb-1">ASP COD Removal</div>
-    <div className="text-2xl font-bold text-foreground">
-      {simulationResults.outputs?.COD_eff_AS_pct?.toFixed(2)}%
-    </div>
-  </div>
-
-  {/* ASP NH4 Removal */}
-  <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-    <div className="text-sm text-muted-foreground mb-1">ASP NH4 Removal</div>
-    <div className="text-2xl font-bold text-foreground">
-      {simulationResults.outputs?.NH4_eff_AS_pct?.toFixed(2)}%
-    </div>
-  </div>
-
-  {/* Biofilter NH4 Removal */}
-  <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-    <div className="text-sm text-muted-foreground mb-1">Biofilter NH4 Removal</div>
-    <div className="text-2xl font-bold text-foreground">
-      {simulationResults.outputs?.NH4_eff_bio_pct?.toFixed(2)}%
-    </div>
-  </div>
-
-  {/* Total Biological BOD Removal */}
-  <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-    <div className="text-sm text-muted-foreground mb-1">Total BOD Removal</div>
-    <div className="text-2xl font-bold text-foreground">
-      {simulationResults.outputs?.BOD_total_eff_pct?.toFixed(2)}%
-    </div>
-  </div>
-
-  {/* Total Biological COD Removal */}
-  <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-    <div className="text-sm text-muted-foreground mb-1">Total COD Removal</div>
-    <div className="text-2xl font-bold text-foreground">
-      {simulationResults.outputs?.COD_total_eff_pct?.toFixed(2)}%
-      </div>
-  </div>
-
-  {/* 👉 NEW: Biological Daily Cost */}
-  <div className="bg-card/50 p-4 rounded-lg border border-border/50">
-    <div className="text-sm text-muted-foreground mb-1">Biological Daily Cost</div>
-    <div className="text-2xl font-bold text-foreground">
-      {bioDailyCost !== null
-        ? `₹${bioDailyCost.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`
-        : "--"}
-    </div>
-    <div className="text-xs text-muted-foreground mt-1">
-      Calculated as Q<sub>bio</sub> (MLD) × 1000 × ₹8 per m³
-    </div>
-    </div>
               </div>
             </Card>
           </div>
