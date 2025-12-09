@@ -676,6 +676,8 @@ class GritTwin {
                 if(param === 'time' || param === 'depth' || param === 'velocity') {
                     this.rebuildSystem();
                 }
+                
+                notifyParentOfParamsChange();
             });
         };
 
@@ -731,6 +733,64 @@ window.addEventListener('resize', () => {
     app.camera.aspect = window.innerWidth / window.innerHeight;
     app.camera.updateProjectionMatrix();
     app.renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// --- BIDIRECTIONAL SYNC: Send parameter changes to parent window ---
+// This function notifies the parent component when parameters change in the simulator
+function notifyParentOfParamsChange() {
+    const params = {
+        velocity: parseFloat(document.getElementById('inp-vel').value),
+        time: parseFloat(document.getElementById('inp-time').value),
+        depth: parseFloat(document.getElementById('inp-depth').value),
+    };
+    
+    console.log('[v0] Grit simulator sending params to parent:', params);
+    
+    // Send postMessage to parent window with updated parameters
+    window.parent.postMessage({
+        type: 'PARAMS_CHANGED',
+        params: params
+    }, '*');
+}
+
+// --- BIDIRECTIONAL SYNC: Listen for parameter updates from parent window ---
+// This listener receives parameter updates when sliders change in the primary treatment page
+window.addEventListener('message', function(event) {
+    if (event.data.type === 'UPDATE_PARAMS') {
+        console.log('[v0] Grit simulator received params from parent:', event.data.params);
+        
+        const params = event.data.params;
+        
+        // Update the input sliders with new values
+        if (params.velocity !== undefined) {
+            const velInput = document.getElementById('inp-vel');
+            const velLabel = document.getElementById('val-vel');
+            velInput.value = params.velocity;
+            velLabel.innerText = params.velocity.toFixed(2) + ' m/s';
+        }
+        
+        if (params.time !== undefined) {
+            const timeInput = document.getElementById('inp-time');
+            const timeLabel = document.getElementById('val-time');
+            timeInput.value = params.time;
+            timeLabel.innerText = params.time.toFixed(0) + ' s';
+        }
+        
+        if (params.depth !== undefined) {
+            const depthInput = document.getElementById('inp-depth');
+            const depthLabel = document.getElementById('val-depth');
+            depthInput.value = params.depth;
+            depthLabel.innerText = params.depth.toFixed(2) + ' m';
+        }
+        
+        // Trigger system rebuild with new parameters
+        if (window.app && typeof window.app.rebuildSystem === 'function') {
+            window.app.params.velocity = params.velocity;
+            window.app.params.time = params.time;
+            window.app.params.depth = params.depth;
+            window.app.rebuildSystem();
+        }
+    }
 });
 </script>
 <button id="fullscreen-btn"
