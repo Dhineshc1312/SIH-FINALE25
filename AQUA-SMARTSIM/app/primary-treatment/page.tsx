@@ -5,18 +5,21 @@ import Link from "next/link"
 import { Header } from "@/components/header"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
 import { ProcessSimulator } from "@/components/process-simulator"
 import { DataVisualization } from "@/components/data-visualization"
 import { WaterQualityComparison } from "@/components/water-quality-comparison"
 import { InfluentDialog } from "@/components/influent-dialog"
 import { AdvancedSettingsDialog } from "@/components/advanced-settings-dialog"
 import { SAMPLE_INPUT_DATA, TREATMENT_EFFICIENCY } from "@/lib/water-quality-data"
-import { validateStage, runOptimization } from "@/lib/api-client"
+import { validateStage, runOptimization, autoGeneratePrimary } from "@/lib/api-client"
+
 import { useRouter } from "next/navigation"
 
-// PDF Generation Libraries
+// PDF & Excel Generation Libraries
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
+import * as XLSX from "xlsx"
 
 import {
   Loader2,
@@ -29,7 +32,15 @@ import {
   Info,
   ArrowRight,
   Lightbulb,
-  FileDown
+  FileDown,
+  FileSpreadsheet, // Added for Excel Icon
+  Wand2,
+  SlidersHorizontal,
+  RefreshCw,
+  X,
+  Server,
+  Globe,
+  Database
 } from "lucide-react"
 
 import { ScreeningDigitalTwinDialog } from "@/components/screening-digital-twin-dialog"
@@ -37,12 +48,19 @@ import { GritDigitalTwinDialog } from "@/components/grit-removal-digital-twin"
 import { SedimentationDigitalTwinDialog } from "@/components/sedimentation-digital-twin-dialog"
 import { FlotationDigitalTwinDialog } from "@/components/flotation-digital-twin-dialog"
 import { toast } from "sonner"
+import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 
 export default function PrimaryTreatmentPage() {
   const router = useRouter()
 
   const [isLoading, setIsLoading] = useState(false)
   const [simulationResults, setSimulationResults] = useState<any>(null)
+
+  // --- API Fetching State ---
+  // Initialize as empty string. Empty now means "Use Default Backend Sensor"
+  const [apiUrl, setApiUrl] = useState("")
+  const [isFetching, setIsFetching] = useState(false)
 
   // --- 1. State for Charts (initially empty or default) ---
   const [screeningData, setScreeningData] = useState([
@@ -77,6 +95,7 @@ export default function PrimaryTreatmentPage() {
     { name: "Screen Size (mm)", value: 5, min: 1, max: 10, unit: "mm" },
     { name: "Flow Rate (m³/h)", value: 50, min: 10, max: 200, unit: "m³/h" },
     { name: "Screen Angle (°)", value: 30, min: 15, max: 60, unit: "°" },
+    {name:"Influent Solids (PPM)",value:400,min:100,max:3000,unit:"PPM"},
   ])
 
   const [sedimentationParams, setSedimentationParams] = useState([
@@ -91,7 +110,17 @@ export default function PrimaryTreatmentPage() {
     { name: "Bubble Size (μm)", value: 75, min: 30, max: 150, unit: "μm" },
   ])
 
-  const [inputWaterQuality, setInputWaterQuality] = useState(SAMPLE_INPUT_DATA)
+  const [inputWaterQuality, setInputWaterQuality] = useState({
+  ...SAMPLE_INPUT_DATA,
+  temp_C: 20,
+  Q_in_mld: 50,       // for Flow Rate field in dialog
+  TSS_in_mgL: 250,    // default influent TSS
+})
+
+
+  // --- 3. Auto/Manual Mode State ---
+  const [inputMode, setInputMode] = useState<"manual" | "automatic">("manual");
+  const [isAutoGenerating, setIsAutoGenerating] = useState(false);
 
   const [afterPrimaryTreatment, setAfterPrimaryTreatment] = useState({
     turbidity: SAMPLE_INPUT_DATA.turbidity * (1 - TREATMENT_EFFICIENCY.primary.turbidity / 100),
@@ -116,6 +145,255 @@ export default function PrimaryTreatmentPage() {
     details: string;
     nextStage: string;
   } | null>(null)
+
+  const applyCandidateToState = (candidate: any) => {
+  console.log("applyCandidateToState received candidate:", candidate);
+
+  // Some optimizers nest differently: { inputs: {...}, outputs: {...} }
+  // Make sure we always end up with the plain inputs object.
+  const inputs =
+    candidate.inputs ||
+    candidate.input ||
+    candidate.config ||
+    candidate; // fallback
+
+  console.log("Resolved optimizer inputs:", inputs);
+
+    // Screening
+    setScreeningParams(prev => prev.map(p => {
+        if (p.name.includes("Screen Size") && inputs.bar_spacing_mm) return { ...p, value: inputs.bar_spacing_mm };
+        if (p.name.includes("Screen Angle") && inputs.screen_angle_deg) return { ...p, value: inputs.screen_angle_deg };
+        return p;
+    }));
+
+    // Grit
+    setGritRemovalParams(prev => prev.map(p => {
+        if (p.name.includes("Channel Velocity") && inputs.approach_velocity_ms) return { ...p, value: inputs.approach_velocity_ms };
+        if (p.name.includes("Detention Time") && inputs.detention_time_s) return { ...p, value: inputs.detention_time_s };
+        if (p.name.includes("Chamber Depth") && inputs.water_depth_m) return { ...p, value: inputs.water_depth_m };
+        return p;
+    }));
+
+    // Sedimentation
+    setSedimentationParams(prev => prev.map(p => {
+        if (p.name.includes("Tank Depth") && inputs.side_water_depth_m) return { ...p, value: inputs.side_water_depth_m };
+        if (p.name.includes("Residence Time") && inputs.HRT_h) return { ...p, value: inputs.HRT_h };
+        if (p.name.includes("Clarifier Speed") && inputs.sludge_withdrawal_rate_m3h) return { ...p, value: inputs.sludge_withdrawal_rate_m3h };
+        return p;
+    }));
+
+    // Flotation
+    setFlotationParams(prev => prev.map(p => {
+        if (p.name.includes("Air Release") && inputs.air_release_pressure_bar) return { ...p, value: inputs.air_release_pressure_bar };
+        if (p.name.includes("Recycle Ratio") && inputs.recycle_ratio_pct) return { ...p, value: inputs.recycle_ratio_pct };
+        if (p.name.includes("Bubble Size") && inputs.bubble_diameter_um) return { ...p, value: inputs.bubble_diameter_um };
+        return p;
+    }));
+  };
+
+  // --- NEW: Check for Applied Configuration on Mount ---
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+        const appliedConfig = localStorage.getItem("applied_optimization_candidate");
+        if (appliedConfig) {
+            try {
+                const candidate = JSON.parse(appliedConfig);
+                applyCandidateToState(candidate);
+               
+                // Switch UI to Automatic Mode to show it's optimized
+                setInputMode("automatic");
+               
+                toast.success("Optimization Applied!", {
+                    description: "System parameters have been updated from the AI Optimizer."
+                });
+               
+                // Clear it so it doesn't re-apply on reload if user changes things
+                localStorage.removeItem("applied_optimization_candidate");
+            } catch (e) {
+                console.error("Failed to parse applied configuration", e);
+            }
+        }
+    }
+  }, []);
+
+  // --- API FETCH HANDLER (FIXED FOR PROXY) ---
+    const handleFetchFromAPI = async () => {
+    // 1. Determine URL to validate (if user provided one)
+    let validatedUrl = "";
+   
+    // Only validate if user typed something
+    if (apiUrl && apiUrl.trim() !== "") {
+        if (apiUrl.includes("<your-render-url>")) {
+            toast.error("Invalid URL", { description: "Please replace the placeholder with a valid URL or leave empty for default." });
+            return;
+        }
+       
+        try {
+            const urlObj = new URL(apiUrl);
+            validatedUrl = urlObj.toString();
+        } catch (e) {
+            toast.error("Invalid URL format", { description: "Please enter a valid URL or leave empty to use the default sensor." });
+            return;
+        }
+    }
+
+    setIsFetching(true);
+
+    try {
+      // We call OUR backend proxy.
+      // If user provided a URL, pass it as 'source_url'.
+      // If not, backend defaults to https://api-influent.onrender.com/influent
+     
+      const backendBaseUrl =
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
+
+
+      let proxyUrl = `${backendBaseUrl}/api/influent`;
+     
+      // If user provided a specific sensor URL, append it
+      if (validatedUrl) {
+          // Remove trailing slash to be clean
+          const sanitizedUrl = validatedUrl.replace(/\/$/, "");
+          proxyUrl += `?source_url=${encodeURIComponent(sanitizedUrl)}`;
+      }
+
+      const response = await fetch(proxyUrl, {
+        method: "GET",
+      });
+
+      if (!response.ok) {
+        throw new Error(`API Error: ${response.status} ${response.statusText}`);
+      }
+
+      const data = await response.json();
+      console.log("Fetched Influent Data (via proxy):", data);
+      // --- UPDATE ONLY FLOW RATE (flow_m3_h) ---
+if (data.flow_m3_h !== undefined && data.flow_m3_h !== null) {
+  const flow = Number(data.flow_m3_h);
+
+  // Update screening slider
+  setScreeningParams(prev =>
+    prev.map(p =>
+      p.name.includes("Flow Rate")
+        ? { ...p, value: flow }
+        : p
+    )
+  );
+
+  // Update influent dialog value
+  setInputWaterQuality(prev => ({
+    ...prev,
+    Q_in_mld: flow,   // (Q_in_mld is used as m³/hr input in dialog)
+  }));
+
+  console.log("Flow rate updated (from sensor):", flow);
+}
+
+
+      // Map API Response to inputWaterQuality
+      // Note: Backend now normalizes some keys (e.g. pH vs ph), but we check both for safety
+      setInputWaterQuality((prev) => ({
+  ...prev,
+  // core chemistry
+  pH: Number(data.ph || data.pH || prev.pH),
+  BOD: Number(data.bod || data.BOD || data.BOD5_in_mgL || prev.BOD),
+  COD: Number(data.cod || data.COD || data.COD_in_mgL || prev.COD),
+  TDS: Number(data.tds || data.TDS || data.TDS_in_mgL || prev.TDS),
+  nitrates: Number(data.tn || data.TN || data.nitrates || prev.nitrates),
+  turbidity: Number(data.turbidity || data.turbidity_in_NTU || prev.turbidity),
+  hardness: Number(data.hardness || data.hardness_in_mgL || prev.hardness),
+ 
+
+  // NEW: temperature if sensor provides it
+  temp_C: Number(
+  data.temp_C ??
+  data.temperature ??
+  data.temp ??
+  prev.temp_C ??
+  20
+),
+
+
+  // NEW: TSS (mg/L) if sensor provides it
+  TSS_in_mgL: Number(
+  data.tss ??
+  data.TSS ??
+  data.TSS_in_mgL ??
+  prev.TSS_in_mgL ??
+  250
+),
+
+
+  // NEW: Flow Rate for the dialog (we’ll store it in the same field used there)
+  Q_in_mld: (() => {
+    // use the same flowM3h we compute below for the screening slider
+    if (data.Q_in_mld) {
+      // if backend normalized MLD, convert to m³/h for UI
+      return (Number(data.Q_in_mld) * 1000) / 24;
+    }
+    if (data.flowRate || data.flow_rate) {
+      const flowRaw = Number(data.flowRate || data.flow_rate); // assume m³/day
+      return flowRaw / 24; // m³/h
+    }
+    return prev.Q_in_mld ?? 50;
+  })(),
+}));
+
+
+      // Map Flow Rate to Screening Params if available
+      if (data.flowRate || data.flow_rate || data.Q_in_mld) {
+         // Logic: Sensor usually gives m3/day or MLD.
+         // Backend normalization might return Q_in_mld.
+         
+         let flowM3h = 0;
+         if (data.Q_in_mld) {
+             // MLD -> m3/h: (MLD * 1,000,000 L/d) / (1000 L/m3) / 24h = MLD * 1000 / 24
+             flowM3h = (Number(data.Q_in_mld) * 1000) / 24;
+         } else {
+             // Raw sensor value usually m3/day
+             const flowRaw = Number(data.flowRate || data.flow_rate);
+             flowM3h = flowRaw / 24;
+         }
+
+        setScreeningParams((prev) =>
+          prev.map((p) =>
+            p.name.includes("Flow Rate")
+              ? { ...p, value: parseFloat(flowM3h.toFixed(1)) }
+              : p
+          )
+        );
+
+        // 🔥 IMPORTANT: also update the influent state used by InfluentDialog
+        setInputWaterQuality((prev) => ({
+          ...prev,
+          Q_in_mld: parseFloat(flowM3h.toFixed(1)), // Flow Rate (m³/h) in dialog
+        }));
+      }
+     
+      if (data.tss || data.TSS || data.TSS_in_mgL) {
+          const tssVal = Number(data.tss || data.TSS || data.TSS_in_mgL);
+          setScreeningParams((prev) =>
+            prev.map((p) =>
+              p.name.includes("Influent Solids")
+                ? { ...p, value: tssVal }
+                : p
+            )
+          );
+      }
+
+      toast.success("Data successfully synced", {
+        description: validatedUrl ? "Fetched from custom URL." : "Fetched from default sensor source.",
+      });
+    } catch (error: any) {
+      console.error("Fetch error:", error);
+      toast.error("Failed to fetch data", {
+        description: error.message || "Could not connect to the influent API endpoint.",
+      });
+    } finally {
+      setIsFetching(false);
+    }
+  };
+
 
   // --- Logic to generate Recommendation based on Inputs ---
   const generateRecommendation = (influent: any, target: string) => {
@@ -171,18 +449,14 @@ export default function PrimaryTreatmentPage() {
     try {
       // 1. Calculate realistic Dimensions based on Flow
       const flowRateMLD = getValue(screeningParams, "Flow Rate"); // Make sure this is interpretted as MLD or m3/h appropriately
-      
-      // If "Flow Rate" in UI is m3/h (which it is in state), we convert to MLD for backend
-      // 1 MLD = 1000 m3/day = 41.6 m3/h
+     
       const Q_val = getValue(screeningParams, "Flow Rate");
       // If slider is m3/h, we convert to MLD for the backend field Q_in_mld
-      const Q_mld = (Q_val * 24) / 1000; 
+      const Q_mld = (Q_val * 24) / 1000;
 
       // 2. Dynamic Tank Sizing
-      // Standard Surface Loading Rate (SLR) is ~1.5 m3/m2/h. 
-      // Area = Q(m3/h) / SLR
-      const calculatedArea = (Q_val) / 1.5; 
-      
+      const calculatedArea = (Q_val) / 1.5;
+     
       // Ensure sensible min/max
       const tankArea = Math.max(50, Math.min(calculatedArea, 2000));
 
@@ -212,8 +486,8 @@ export default function PrimaryTreatmentPage() {
         water_depth_m: getValue(gritRemovalParams, "Chamber Depth"),
 
         // DYNAMIC CALCULATION: Prevent hydraulic overload
-        tank_surface_area_m2: tankArea, 
-        
+        tank_surface_area_m2: tankArea,
+       
         side_water_depth_m: getValue(sedimentationParams, "Tank Depth"),
         HRT_h: getValue(sedimentationParams, "Residence Time"),
         sludge_withdrawal_rate_m3h: getValue(sedimentationParams, "Clarifier Speed"),
@@ -298,6 +572,82 @@ export default function PrimaryTreatmentPage() {
     }
   }
 
+  // --- AUTOMATIC OPTIMIZATION HANDLER ---
+const handleAutoGenerate = async () => {
+  setIsAutoGenerating(true);
+  toast.info("Connecting to AI Engine...", {
+    description: "Sending your influent data and retrieving optimized system parameters.",
+  });
+
+  try {
+    // 1. Prepare influent payload for backend
+    const influentPayload = {
+      pH: inputWaterQuality.pH,
+      TDS: inputWaterQuality.TDS,
+      BOD: inputWaterQuality.BOD,
+      COD: inputWaterQuality.COD,
+      turbidity: inputWaterQuality.turbidity,
+      nitrates: inputWaterQuality.nitrates,
+      hardness: inputWaterQuality.hardness,
+    };
+
+    const optimizeResult = await autoGeneratePrimary(influentPayload);
+    console.log("Auto-generate raw response:", optimizeResult);
+
+    if (optimizeResult.status !== "success" || !optimizeResult.data) {
+      toast.error(optimizeResult.message || "AI Auto-generation failed. Please try manual mode.");
+      return;
+    }
+
+    // 2. Normalize candidates from different possible shapes
+    let data = optimizeResult.data;
+    let candidates: any[] = [];
+
+    if (Array.isArray(data)) {
+      candidates = data;
+    } else if (Array.isArray(data.candidates)) {
+      candidates = data.candidates;
+    } else if (data.data && Array.isArray(data.data.candidates)) {
+      candidates = data.data.candidates;
+    }
+
+    console.log("Normalized candidates list:", candidates);
+
+    if (!candidates.length) {
+      toast.error("AI did not return any viable configuration. Try adjusting influent values.");
+      return;
+    }
+
+    const bestCandidate = candidates[0];
+    console.log("Selected best candidate:", bestCandidate);
+
+    // 3. Apply to sliders
+    applyCandidateToState(bestCandidate);
+    setInputMode("automatic");
+
+    toast.success("System Optimized!", {
+      description: "AI has updated screening, grit, sedimentation and flotation parameters.",
+    });
+  } catch (error) {
+    console.error("Auto generation error", error);
+    toast.error("Failed to connect to AI engine.");
+  } finally {
+    setIsAutoGenerating(false);
+  }
+};
+
+
+  // Switch handler
+  const toggleInputMode = (mode: "manual" | "automatic") => {
+      setInputMode(mode);
+      if (mode === "automatic") {
+          toast.info("Automatic Mode Active", { description: "Please enter/upload your influent data, then click 'Auto-Optimize System'." });
+      } else {
+          toast.info("Switched to Manual Mode", { description: "You can now adjust all system parameters freely." });
+      }
+  };
+
+
   // --- 5. Optimization Handler (UPDATED: Handle 0 Solutions) ---
   const handleOptimizePrimary = async () => {
     if (!lastPrimaryPayload) {
@@ -364,7 +714,7 @@ export default function PrimaryTreatmentPage() {
 
       // --- CRITICAL CHECK: Verify Candidates Exist ---
       if (optimizeResult.status === "success" && optimizeResult.data) {
-        
+       
         // Handle wrapper vs direct candidates
         let candidates = optimizeResult.data.candidates || optimizeResult.data;
         // In case candidates is wrapped in another 'data' key
@@ -375,17 +725,17 @@ export default function PrimaryTreatmentPage() {
         if (Array.isArray(candidates) && candidates.length > 0) {
             // SUCCESS CASE
             if (typeof window !== "undefined") {
-              // 1. SET THE SOURCE FLAG TO PRIMARY (Crucial Fix)
-              localStorage.setItem("optimization_source", "primary");
+                // 1. SET THE SOURCE FLAG TO PRIMARY (Crucial Fix)
+                localStorage.setItem("optimization_source", "primary");
 
-              localStorage.setItem("primary_optimize_result", JSON.stringify(optimizeResult.data));
-              localStorage.setItem("primary_optimize_request", JSON.stringify(optimizePayload));
-              
-              toast.success(`Found ${candidates.length} optimized configurations! Redirecting...`);
-              
-              setTimeout(() => {
-                  router.push("/ai-optimizer")
-              }, 500);
+                localStorage.setItem("primary_optimize_result", JSON.stringify(optimizeResult.data));
+                localStorage.setItem("primary_optimize_request", JSON.stringify(optimizePayload));
+               
+                toast.success(`Found ${candidates.length} optimized configurations! Redirecting...`);
+               
+                setTimeout(() => {
+                    router.push("/ai-optimizer")
+                }, 500);
             }
         } else {
             // FAILURE CASE: API success, but 0 solutions
@@ -408,39 +758,130 @@ export default function PrimaryTreatmentPage() {
     }
   }
 
-  // --- PDF Download Handler (UPDATED) ---
+  // --- Excel Download Handler ---
+  const handleDownloadExcel = () => {
+    if (!simulationResults) {
+        toast.error("Please run the simulation first.");
+        return;
+    }
+
+    try {
+        // Prepare Data for Excel
+        const wb = XLSX.utils.book_new();
+
+        // Data Arrays for Sheet Construction
+        const wsData = [
+            ["Primary Treatment Simulation Report"],
+            ["Generated on:", new Date().toLocaleString()],
+            ["Reuse Target:", targetReuse ? targetReuse.charAt(0).toUpperCase() + targetReuse.slice(1) : "Not Specified"],
+            [], // Empty Row for spacing
+
+            // --- Section 1: Influent Inputs ---
+            ["1. INFLUENT WATER QUALITY (INPUTS)"],
+            ["Parameter", "Value", "Unit"],
+            ["pH", inputWaterQuality.pH, "-"],
+            ["BOD", inputWaterQuality.BOD, "mg/L"],
+            ["COD", inputWaterQuality.COD, "mg/L"],
+            ["TSS", "350 (est)", "mg/L"],
+            ["Turbidity", inputWaterQuality.turbidity, "NTU"],
+            ["TDS", inputWaterQuality.TDS, "mg/L"],
+            ["Nitrates", inputWaterQuality.nitrates, "mg/L"],
+            ["Hardness", inputWaterQuality.hardness, "mg/L"],
+            [],
+
+            // --- Section 2: Configuration ---
+            ["2. OPERATIONAL CONFIGURATION"],
+            ["Process Stage", "Parameter", "Configured Value"],
+            // Screening
+            ...screeningParams.map(p => ["Screening", p.name, `${p.value} ${p.unit}`]),
+            // Grit
+            ...gritRemovalParams.map(p => ["Grit Removal", p.name, `${p.value} ${p.unit}`]),
+            // Sedimentation
+            ...sedimentationParams.map(p => ["Sedimentation", p.name, `${p.value} ${p.unit}`]),
+            // Flotation
+            ...flotationParams.map(p => ["Flotation", p.name, `${p.value} ${p.unit}`]),
+            [],
+
+            // --- Section 3: Results ---
+            ["3. SIMULATION RESULTS (OUTPUTS)"],
+            ["Metric", "Value"],
+            ["Screening Efficiency (TSS Removal)", `${simulationResults.screen_TSS_removal_eff_pct?.toFixed(2)}%`],
+            ["Grit Removal Efficiency", `${simulationResults.grit_removal_eff_pct?.toFixed(2)}%`],
+            ["Sedimentation TSS Removal", `${simulationResults.sed_TSS_removal_eff_pct?.toFixed(2)}%`],
+            ["DAF Efficiency", `${simulationResults.daf_TSS_removal_eff_pct?.toFixed(2)}%`],
+            ["Final BOD", `${simulationResults.BOD5_final_mgL?.toFixed(2)} mg/L`],
+            ["Final COD", `${simulationResults.COD_final_mgL?.toFixed(2)} mg/L`],
+            ["Final TSS", `${simulationResults.TSS_final_mgL?.toFixed(2)} mg/L`],
+            [],
+
+            // --- Section 4: Recommendations ---
+            ["4. AI RECOMMENDATIONS"],
+            ["Type", "Message"],
+        ];
+
+        // Process Recommendations
+        if (simulationResults.recommendations) {
+            Object.entries(simulationResults.recommendations).forEach(([key, msgs]: [string, any]) => {
+                if (Array.isArray(msgs)) {
+                    msgs.forEach(msg => {
+                        wsData.push([key.replace(/_/g, ' '), msg]);
+                    });
+                }
+            });
+        } else {
+            wsData.push(["General", "No specific recommendations generated."]);
+        }
+
+        // Create Sheet and Add to Workbook
+        const ws = XLSX.utils.aoa_to_sheet(wsData);
+
+        // Optional: Simple Column Width Adjustments
+        ws['!cols'] = [{ wch: 30 }, { wch: 40 }, { wch: 20 }];
+
+        XLSX.utils.book_append_sheet(wb, ws, "Simulation Report");
+
+        // Download File
+        XLSX.writeFile(wb, `primary_treatment_report_${Date.now()}.xlsx`);
+        toast.success("Excel report downloaded successfully");
+
+    } catch (error) {
+        console.error("Excel Generation Error:", error);
+        toast.error("Failed to generate Excel file");
+    }
+  };
+
+  // --- PDF Download Handler ---
   const handleDownloadPDF = () => {
     if (!simulationResults) {
         toast.error("Please run the simulation first.");
         return;
     }
-    
-    // Fallback if payload is missing (should not happen if simulation runs first)
-    const influentDataFromPayload = lastPrimaryPayload || { Q_in_mld: 0, TSS_in_mgL: 350 }; 
 
     try {
         const doc = new jsPDF();
-        
-        // 1. Title & Metadata
+        const pageWidth = doc.internal.pageSize.getWidth();
+       
+        // 1. Title
         doc.setFontSize(22);
         doc.setTextColor(40, 40, 40);
         doc.text("Primary Treatment Simulation Report", 14, 20);
+       
+        // 2. Metadata
         doc.setFontSize(10);
         doc.setTextColor(100, 100, 100);
         doc.text(`Generated on: ${new Date().toLocaleString()}`, 14, 28);
         doc.text(`Reuse Target: ${targetReuse ? targetReuse.charAt(0).toUpperCase() + targetReuse.slice(1) : "Not Specified"}`, 14, 33);
 
-        // 2. Section: Influent Water Quality
+        // 3. Section: Influent Water Quality
         doc.setFontSize(14);
         doc.setTextColor(0, 50, 150); // Primary Blue
         doc.text("1. Influent Water Quality (Inputs)", 14, 45);
 
         const influentData = [
-            ["Flow Rate", influentDataFromPayload.Q_in_mld?.toFixed(2) || 'N/A', "MLD"],
             ["pH", inputWaterQuality.pH, "-"],
             ["BOD", inputWaterQuality.BOD, "mg/L"],
             ["COD", inputWaterQuality.COD, "mg/L"],
-            ["TSS", influentDataFromPayload.TSS_in_mgL?.toFixed(2) || '350 (est)', "mg/L"],
+            ["TSS", "350 (est)", "mg/L"],
             ["Turbidity", inputWaterQuality.turbidity, "NTU"],
             ["TDS", inputWaterQuality.TDS, "mg/L"],
         ];
@@ -454,7 +895,7 @@ export default function PrimaryTreatmentPage() {
             margin: { left: 14 }
         });
 
-        // 3. Section: Operational Parameters (Config)
+        // 4. Section: Operational Parameters (Config)
         let finalY = (doc as any).lastAutoTable.finalY + 15;
         doc.setFontSize(14);
         doc.setTextColor(0, 50, 150);
@@ -480,9 +921,9 @@ export default function PrimaryTreatmentPage() {
             columnStyles: { 0: { fontStyle: 'bold' } },
         });
 
-        // 4. Section: Simulation Results (UPDATED TO BE COMPREHENSIVE)
+        // 5. Section: Simulation Results
         finalY = (doc as any).lastAutoTable.finalY + 15;
-        
+       
         // Check for page break
         if (finalY > 250) {
             doc.addPage();
@@ -494,46 +935,26 @@ export default function PrimaryTreatmentPage() {
         doc.text("3. Simulation Results (Outputs)", 14, finalY);
 
         const resultsData = [
-            // Screening Metrics
-            ["Screening", "TSS Removal Eff", `${simulationResults.screen_TSS_removal_eff_pct?.toFixed(2)}%`],
-            ["Screening", "TSS After Screen", `${simulationResults.TSS_after_screen_mgL?.toFixed(2)} mg/L`],
-            ["Screening", "Energy Usage", `${simulationResults.screen_energy_kwh_day?.toFixed(2)} kWh/day`],
-            // Grit Removal Metrics
-            ["Grit Removal", "Removal Efficiency", `${simulationResults.grit_removal_eff_pct?.toFixed(2)}%`],
-            ["Grit Removal", "TSS After Grit", `${simulationResults.TSS_after_grit_mgL?.toFixed(2)} mg/L`],
-            ["Grit Removal", "Energy Usage", `${simulationResults.grit_energy_kwh_day?.toFixed(2)} kWh/day`],
-            // Sedimentation Metrics
-            ["Sedimentation", "TSS Removal Eff", `${simulationResults.sed_TSS_removal_eff_pct?.toFixed(2)}%`],
-            ["Sedimentation", "BOD Removal Eff", `${simulationResults.sed_BOD_removal_eff_pct?.toFixed(2)}%`],
-            ["Sedimentation", "COD Removal Eff", `${simulationResults.sed_COD_removal_eff_pct?.toFixed(2)}%`],
-            ["Sedimentation", "BOD After Sed", `${simulationResults.BOD5_after_sed_mgL?.toFixed(2)} mg/L`],
-            ["Sedimentation", "TSS After Sed", `${simulationResults.TSS_after_sed_mgL?.toFixed(2)} mg/L`],
-            ["Sedimentation", "Energy Usage", `${simulationResults.sed_energy_kwh_day?.toFixed(2)} kWh/day`],
-            // Flotation (DAF) Metrics
-            ["DAF", "TSS Removal Eff", `${simulationResults.daf_TSS_removal_eff_pct?.toFixed(2)}%`],
-            ["DAF", "O&G Removal Eff", `${simulationResults.daf_OG_removal_eff_pct?.toFixed(2)}%`],
-            ["DAF", "COD Removal Eff", `${simulationResults.daf_COD_removal_eff_pct?.toFixed(2)}%`],
-            ["DAF", "Energy Usage", `${simulationResults.daf_energy_kwh_day?.toFixed(2)} kWh/day`],
-            // Final Effluent Quality
-            ["FINAL EFFLUENT", "TSS Final", `${simulationResults.TSS_final_mgL?.toFixed(2)} mg/L`],
-            ["FINAL EFFLUENT", "BOD Final", `${simulationResults.BOD5_final_mgL?.toFixed(2)} mg/L`],
-            ["FINAL EFFLUENT", "COD Final", `${simulationResults.COD_final_mgL?.toFixed(2)} mg/L`],
-            ["FINAL EFFLUENT", "O&G Final", `${simulationResults.oil_grease_final_mgL?.toFixed(2)} mg/L`],
-            ["FINAL EFFLUENT", "Flow Rate Final", `${simulationResults.Q_final_mld?.toFixed(2)} MLD`],
+            ["Screening Efficiency (TSS Removal)", `${simulationResults.screen_TSS_removal_eff_pct?.toFixed(2)}%`],
+            ["Grit Removal Efficiency", `${simulationResults.grit_removal_eff_pct?.toFixed(2)}%`],
+            ["Sedimentation TSS Removal", `${simulationResults.sed_TSS_removal_eff_pct?.toFixed(2)}%`],
+            ["DAF Efficiency", `${simulationResults.daf_TSS_removal_eff_pct?.toFixed(2)}%`],
+            ["Final BOD", `${simulationResults.BOD5_final_mgL?.toFixed(2)} mg/L`],
+            ["Final COD", `${simulationResults.COD_final_mgL?.toFixed(2)} mg/L`],
+            ["Final TSS", `${simulationResults.TSS_final_mgL?.toFixed(2)} mg/L`],
         ];
 
         autoTable(doc, {
-            head: [['Process/Metric', 'Parameter', 'Result']],
+            head: [['Metric', 'Result']],
             body: resultsData,
             startY: finalY + 5,
             theme: 'striped',
             headStyles: { fillColor: [34, 197, 94] }, // Green
-            columnStyles: { 0: { fontStyle: 'bold' } }, 
         });
 
-        // 5. Recommendations
+        // 6. Recommendations
         finalY = (doc as any).lastAutoTable.finalY + 15;
-          if (finalY > 230) {
+         if (finalY > 230) {
             doc.addPage();
             finalY = 20;
         }
@@ -564,107 +985,11 @@ export default function PrimaryTreatmentPage() {
 
         // Save
         doc.save('primary_treatment_report.pdf');
-        toast.success("PDF Report downloaded successfully");
+        toast.success("Report downloaded successfully");
 
     } catch (error) {
         console.error("PDF Generation Error:", error);
         toast.error("Failed to generate PDF");
-    }
-  }
-
-  // --- CSV Download Handler (UPDATED) ---
-  const handleDownloadCSV = () => {
-    if (!simulationResults || !lastPrimaryPayload) {
-        toast.error("Please run the simulation first.");
-        return;
-    }
-
-    try {
-        // --- 1. Prepare Header Row for CSV ---
-        let csvContent = "Category,Parameter,Value,Unit\n";
-        
-        // Helper function to safely add a row
-        const addResultRow = (category: string, param: string, key: string, unit: string, precision: number = 2) => {
-            const value = simulationResults[key] !== undefined ? simulationResults[key].toFixed(precision) : 'N/A';
-            const cleanedParam = String(param).replace(/"/g, '""');
-            csvContent += `${category},"${cleanedParam}","${value}","${unit}"\n`;
-        };
-
-        // --- 2. Influent Water Quality (from inputWaterQuality & Payload) ---
-        csvContent += "INFLUENT QUALITY\n";
-        csvContent += `Influent Quality,"Flow Rate (Q)",${lastPrimaryPayload.Q_in_mld.toFixed(2)},MLD\n`;
-        csvContent += `Influent Quality,"TSS Initial",${lastPrimaryPayload.TSS_in_mgL.toFixed(2)},mg/L\n`;
-        csvContent += `Influent Quality,"BOD Initial",${lastPrimaryPayload.BOD5_in_mgL.toFixed(2)},mg/L\n`;
-        csvContent += `Influent Quality,"COD Initial",${lastPrimaryPayload.COD_in_mgL.toFixed(2)},mg/L\n`;
-        csvContent += `Influent Quality,"pH",${lastPrimaryPayload.pH.toFixed(2)},-\n`;
-        csvContent += `Influent Quality,"TDS",${lastPrimaryPayload.TDS_in_mgL.toFixed(2)},mg/L\n`;
-        csvContent += `Influent Quality,"Turbidity",${lastPrimaryPayload.turbidity.toFixed(2)},NTU\n`;
-        
-        // --- 3. Operational Configuration (from parameter states) ---
-        csvContent += "OPERATIONAL CONFIGURATION\n";
-        const configParams = [
-            ...screeningParams.map(p => ["Screening", p.name, p.value, p.unit]),
-            ...gritRemovalParams.map(p => ["Grit Removal", p.name, p.value, p.unit]),
-            ...sedimentationParams.map(p => ["Sedimentation", p.name, p.value, p.unit]),
-            ...flotationParams.map(p => ["Flotation", p.name, p.value, p.unit]),
-        ];
-        configParams.forEach(([process, param, value, unit]) => {
-            const cleanedProcess = String(process).replace(/"/g, '""');
-            const cleanedParam = String(param).replace(/"/g, '""');
-            csvContent += `Config,"${cleanedProcess} - ${cleanedParam}","${value}","${unit}"\n`;
-        });
-        
-        // --- 4. Simulation Results (EXPANDED using helper function) ---
-        csvContent += "SIMULATION RESULTS\n";
-        
-        // Screening Metrics
-        addResultRow("Screening", "TSS Removal Eff", "screen_TSS_removal_eff_pct", "%");
-        addResultRow("Screening", "TSS After Screen", "TSS_after_screen_mgL", "mg/L");
-        addResultRow("Screening", "Energy Consumed", "screen_energy_kwh_day", "kWh/day");
-        
-        // Grit Removal Metrics
-        addResultRow("Grit Removal", "Removal Efficiency", "grit_removal_eff_pct", "%");
-        addResultRow("Grit Removal", "TSS After Grit", "TSS_after_grit_mgL", "mg/L");
-        addResultRow("Grit Removal", "Energy Consumed", "grit_energy_kwh_day", "kWh/day");
-
-        // Sedimentation Metrics
-        addResultRow("Sedimentation", "TSS Removal Eff", "sed_TSS_removal_eff_pct", "%");
-        addResultRow("Sedimentation", "BOD Removal Eff", "sed_BOD_removal_eff_pct", "%");
-        addResultRow("Sedimentation", "COD Removal Eff", "sed_COD_removal_eff_pct", "%");
-        addResultRow("Sedimentation", "TSS After Sed", "TSS_after_sed_mgL", "mg/L");
-        addResultRow("Sedimentation", "BOD After Sed", "BOD5_after_sed_mgL", "mg/L");
-        addResultRow("Sedimentation", "COD After Sed", "COD_after_sed_mgL", "mg/L");
-        addResultRow("Sedimentation", "Energy Consumed", "sed_energy_kwh_day", "kWh/day");
-
-        // Flotation (DAF) Metrics
-        addResultRow("Flotation (DAF)", "TSS Removal Eff", "daf_TSS_removal_eff_pct", "%");
-        addResultRow("Flotation (DAF)", "O&G Removal Eff", "daf_OG_removal_eff_pct", "%");
-        addResultRow("Flotation (DAF)", "COD Removal Eff", "daf_COD_removal_eff_pct", "%");
-        addResultRow("Flotation (DAF)", "Energy Consumed", "daf_energy_kwh_day", "kWh/day");
-
-        // Final Effluent Quality
-        addResultRow("Final Effluent", "TSS Final", "TSS_final_mgL", "mg/L");
-        addResultRow("Final Effluent", "BOD Final", "BOD5_final_mgL", "mg/L");
-        addResultRow("Final Effluent", "COD Final", "COD_final_mgL", "mg/L");
-        addResultRow("Final Effluent", "Oil & Grease Final", "oil_grease_final_mgL", "mg/L");
-        addResultRow("Final Effluent", "Flow Rate Final (Q)", "Q_final_mld", "MLD");
-        
-        // --- 5. Create Blob and Download ---
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.setAttribute('href', url);
-        link.setAttribute('download', 'primary_treatment_report.csv');
-        link.style.visibility = 'hidden';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-
-        toast.success("CSV Report downloaded successfully");
-
-    } catch (error) {
-        console.error("CSV Generation Error:", error);
-        toast.error("Failed to generate CSV");
     }
   }
 
@@ -693,7 +1018,7 @@ export default function PrimaryTreatmentPage() {
             >
               <div className="flex flex-col items-center gap-3">
                 <div className={`p-3 rounded-full ${targetReuse === 'agriculture' ? 'bg-green-500 text-white' : 'bg-muted text-muted-foreground'
-                    }`}>
+                  }`}>
                   <Leaf className="w-6 h-6" />
                 </div>
                 <h3 className="font-semibold">Agriculture Reuse</h3>
@@ -711,7 +1036,7 @@ export default function PrimaryTreatmentPage() {
             >
               <div className="flex flex-col items-center gap-3">
                 <div className={`p-3 rounded-full ${targetReuse === 'industrial' ? 'bg-blue-500 text-white' : 'bg-muted text-muted-foreground'
-                    }`}>
+                  }`}>
                   <Factory className="w-6 h-6" />
                 </div>
                 <h3 className="font-semibold">Industrial Reuse</h3>
@@ -729,7 +1054,7 @@ export default function PrimaryTreatmentPage() {
             >
               <div className="flex flex-col items-center gap-3">
                 <div className={`p-3 rounded-full ${targetReuse === 'potable' ? 'bg-purple-500 text-white' : 'bg-muted text-muted-foreground'
-                    }`}>
+                  }`}>
                   <Droplets className="w-6 h-6" />
                 </div>
                 <h3 className="font-semibold">Potable Reuse</h3>
@@ -915,62 +1240,174 @@ export default function PrimaryTreatmentPage() {
           />
         </Card>
 
+        {/* === NEW INPUT CONTROL SECTION === */}
         <Card className="glass-effect p-6 border-border/50 mb-12">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-bold mb-2">Primary Treatment: % Reduction by Parameter</h2>
-              <p className="text-sm text-muted-foreground">
-                Configure influent parameters and advanced treatment settings for optimal performance
-              </p>
+            <div className="flex flex-col gap-6">
+               
+                {/* Header */}
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div>
+                        <h2 className="text-xl font-bold mb-2">Parameter Configuration</h2>
+                        <p className="text-sm text-muted-foreground">
+                        Configure influent parameters manually or use AI to auto-detect and optimize system settings.
+                        </p>
+                    </div>
+
+                      {/* AUTO/MANUAL TOGGLE */}
+                      <div className="flex items-center space-x-3 bg-card p-3 rounded-lg border border-border">
+                        <div className="flex flex-col items-end">
+                            <span className="text-sm font-semibold">
+                                {inputMode === 'automatic' ? "Automatic Mode" : "Manual Mode"}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                                {inputMode === 'automatic' ? "AI Optimized Params" : "User Defined"}
+                            </span>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                             <Label htmlFor="mode-toggle" className="sr-only">Mode</Label>
+                             <Switch
+                                id="mode-toggle"
+                                checked={inputMode === 'automatic'}
+                                onCheckedChange={(checked: boolean) => toggleInputMode(checked ? 'automatic' : 'manual')}
+                             />
+                        </div>
+                    </div>
+                </div>
+
+                {/* --- LIVE DATA CONNECTION SECTION (New) --- */}
+                <div className="bg-slate-50 dark:bg-slate-900/50 p-4 rounded-lg border border-slate-200 dark:border-slate-800">
+    <div className="flex flex-col md:flex-row gap-4 items-end md:items-center">
+        <div className="flex-1 w-full">
+            <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 flex items-center gap-2">
+                <Globe className="w-3 h-3" /> External Data Source URL
+            </Label>
+            <div className="flex gap-2">
+                <Input
+                    value={apiUrl}
+                    onChange={(e) => setApiUrl(e.target.value)}
+                    placeholder="Leave empty for default sensor or enter custom URL"
+                    className="font-mono text-xs"
+                />
             </div>
-            <div className="flex gap-3">
-              <InfluentDialog />
-              <AdvancedSettingsDialog
-                screeningParams={screeningParams}
-                setScreeningParams={setScreeningParams}
-                gritParams={gritRemovalParams}
-                setGritParams={setGritRemovalParams}
-                sedimentationParams={sedimentationParams}
-                setSedimentationParams={setSedimentationParams}
-                flotationParams={flotationParams}
-                setFlotationParams={setFlotationParams}
-              />
+        </div>
+        <Button
+                            onClick={handleFetchFromAPI}
+                            disabled={isFetching}
+                            variant="secondary"
+                            className="whitespace-nowrap w-full md:w-auto"
+                        >
+                            {isFetching ? (
+                                <>
+                                    <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
+                                    Fetching...
+                                </>
+                            ) : (
+                                <>
+                                    <Server className="w-4 h-4 mr-2" />
+                                    Fetch from Sensor
+                                </>
+                            )}
+                        </Button>
+                    </div>
+                </div>
+
+                {/* CONTROLS */}
+                <div className="flex flex-wrap gap-4 items-center">
+                   
+                    {/* Influent Dialog - ALWAYS ENABLED NOW */}
+                    <div className="">
+                        <InfluentDialog
+  initialValues={inputWaterQuality}
+  onUpdate={(newData: any) => {
+    setInputWaterQuality((prev) => ({
+      ...prev,
+      ...newData, // pH, BOD, COD, TDS, nitrates, hardness, turbidity, Q_in_mld
+    }));
+    toast.success("Influent data updated. Click 'Auto-Optimize' to refresh system parameters.");
+  }}
+/>
+
+
+                    </div>
+
+                    {/* NEW: Action Button for Auto Mode */}
+                    {inputMode === 'automatic' && (
+                        <Button
+                            onClick={handleAutoGenerate}
+                            disabled={isAutoGenerating}
+                            className="gap-2 bg-accent hover:bg-accent/90 text-white animate-in zoom-in"
+                        >
+                            {isAutoGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
+                            {isAutoGenerating ? "Optimizing..." : "Auto-Optimize System"}
+                        </Button>
+                    )}
+
+                    {/* Advanced Settings - Optional to disable in auto, but keeping enabled for transparency/tweaking */}
+                    <div className={inputMode === 'automatic' ? "opacity-75" : ""}>
+                        <AdvancedSettingsDialog
+                            screeningParams={screeningParams}
+                            setScreeningParams={setScreeningParams}
+                            gritParams={gritRemovalParams}
+                            setGritParams={setGritRemovalParams}
+                            sedimentationParams={sedimentationParams}
+                            setSedimentationParams={setSedimentationParams}
+                            flotationParams={flotationParams}
+                            setFlotationParams={setFlotationParams}
+                        />
+                    </div>
+                   
+                </div>
+
+                {/* Hint Text */}
+                {inputMode === 'automatic' ? (
+                    <div className="bg-accent/10 p-3 rounded text-xs text-accent border border-accent/20 flex items-center gap-2">
+                          <Info className="w-4 h-4 flex-shrink-0" />
+                          <span>
+                              <strong>Automatic Mode:</strong> Upload or enter your Influent Data above (or fetch from Sensor), then click <strong>"Auto-Optimize System"</strong>. The AI will calculate the ideal machinery settings.
+                          </span>
+                    </div>
+                ) : (
+                    <div className="bg-primary/5 p-3 rounded text-xs text-primary border border-primary/20 flex items-center gap-2">
+                          <SlidersHorizontal className="w-4 h-4 flex-shrink-0" />
+                          <span>
+                              <strong>Manual Mode:</strong> You have full control. Adjust both influent characteristics and mechanical system parameters manually using the "Advanced Settings" button.
+                          </span>
+                    </div>
+                )}
             </div>
-          </div>
         </Card>
 
         {/* === SIMULATION RESULTS VISUALIZATION === */}
         {simulationResults && (
           <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700">
             <Card className="glass-effect p-6 border-primary/20 bg-primary/5">
-              
-              {/* --- HEADER WITH DOWNLOAD BUTTONS (UPDATED) --- */}
+             
+              {/* --- HEADER WITH DOWNLOAD BUTTONS --- */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-4">
                 <h3 className="text-xl font-bold flex items-center gap-2 text-primary">
                   <Activity className="w-6 h-6" />
                   Simulation Results Summary
                 </h3>
-                
-                <div className="flex gap-3">
-                    {/* NEW: CSV Download Button */}
-                    <Button 
-                        onClick={handleDownloadCSV} 
-                        variant="outline" 
-                        size="sm" 
-                        className="gap-2 border-primary/30 hover:bg-primary/10"
+               
+                <div className="flex gap-2">
+                    <Button
+                        onClick={handleDownloadExcel}
+                        variant="outline"
+                        size="sm"
+                        className="gap-2 border-green-500/30 hover:bg-green-500/10 text-green-700 dark:text-green-400"
                     >
-                        <FileDown className="w-4 h-4" />
-                        Download CSV
+                        <FileSpreadsheet className="w-4 h-4" />
+                        Export Excel
                     </Button>
-                    {/* Existing PDF Download Button */}
-                    <Button 
-                        onClick={handleDownloadPDF} 
-                        variant="outline" 
-                        size="sm" 
+                   
+                    <Button
+                        onClick={handleDownloadPDF}
+                        variant="outline"
+                        size="sm"
                         className="gap-2 border-primary/30 hover:bg-primary/10"
                     >
                         <FileDown className="w-4 h-4" />
-                        Download PDF Report
+                        Download PDF
                     </Button>
                 </div>
               </div>
@@ -1141,7 +1578,23 @@ export default function PrimaryTreatmentPage() {
                   </li>
                 </ul>
               </div>
-              <ScreeningDigitalTwinDialog />
+              <ScreeningDigitalTwinDialog
+        params={{
+          screenSize: getValue(screeningParams, "Screen Size"),
+          flowRate: getValue(screeningParams, "Flow Rate"),
+          screenAngle: getValue(screeningParams, "Screen Angle"),
+          influentSolids: getValue(screeningParams, "Influent Solids")
+        }}
+        onParamsChange={(updated) => {
+          setScreeningParams(prev => prev.map(p => {
+            if (p.name.includes("Screen Size")) return { ...p, value: updated.screenSize };
+            if (p.name.includes("Flow Rate")) return { ...p, value: updated.flowRate };
+            if (p.name.includes("Screen Angle")) return { ...p, value: updated.screenAngle };
+            if (p.name.includes("Influent Solids")) return { ...p, value: updated.influentSolids };
+            return p;
+          }));
+        }}
+      />
             </div>
           </Card>
         </div>
@@ -1456,4 +1909,4 @@ export default function PrimaryTreatmentPage() {
       </main>
     </div>
   )
-}
+} 

@@ -1,6 +1,6 @@
 // lib/api-client.ts
 
-const API_BASE_URL = ""; // Ensure your backend is running here
+const API_BASE_URL = "http://localhost:8000"; // Ensure your backend is running here
 
 // Helper to get the token safely from client-side storage
 function getAuthToken(): string | null {
@@ -19,7 +19,7 @@ export async function loginUser(credentials: any) {
   formData.append("password", credentials.password);
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/token`, {
+    const response = await fetch(`${API_BASE_URL}/token`, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -41,7 +41,7 @@ export async function loginUser(credentials: any) {
 
 export async function registerUser(userData: any) {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/register`, {
+    const response = await fetch(`${API_BASE_URL}/register`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -118,7 +118,7 @@ export async function fetchSimulationHistory() {
   }
 }
 
-// --- NEW: OPTIMIZATION FUNCTION ---
+// --- OPTIMIZATION FUNCTION ---
 
 // Optional: helper types
 type StageKey = "primary" | "secondary" | "tertiary";
@@ -162,6 +162,51 @@ export async function runOptimization(
     return await response.json();
   } catch (error) {
     console.error("Optimization Error:", error);
+    throw error;
+  }
+}
+
+// --- AUTO-GENERATE PRIMARY CONFIG (Automatic Mode) ---
+
+type PrimaryInfluentPayload = {
+  pH: number;
+  TDS: number;
+  BOD: number;
+  COD: number;
+  turbidity: number;
+  nitrates: number;
+  hardness: number;
+};
+
+export async function autoGeneratePrimary(influent: PrimaryInfluentPayload) {
+  const token = getAuthToken();
+
+  if (!token) {
+    throw new Error("Unauthorized: Please log in to run optimization.");
+  }
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/primary/auto-generate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${token}`,
+      },
+      body: JSON.stringify(influent),
+    });
+
+    if (response.status === 401) {
+      throw new Error("Session expired. Please login again.");
+    }
+
+    if (!response.ok) {
+      throw new Error(`Auto-generate primary failed: ${response.statusText}`);
+    }
+
+    // Backend returns ValidationResponse: { status, data, message }
+    return await response.json();
+  } catch (error) {
+    console.error("Auto-generate Primary Error:", error);
     throw error;
   }
 }

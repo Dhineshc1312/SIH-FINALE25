@@ -21,9 +21,16 @@ import { extractPdfData } from "@/lib/api-client"
 
 interface BiologicalInfluentDialogProps {
   onParamsChange?: (params: any) => void
+  // NEW: used by biological-process/page.tsx to update afterPrimary (BOD, COD, nitrates, turbidity)
+  onUpdate?: (data: {
+    BOD?: number
+    COD?: number
+    nitrates?: number
+    turbidity?: number
+  }) => void
 }
 
-export function BiologicalInfluentDialog({ onParamsChange }: BiologicalInfluentDialogProps) {
+export function BiologicalInfluentDialog({ onParamsChange, onUpdate }: BiologicalInfluentDialogProps) {
   const [open, setOpen] = useState(false)
   const [isUploading, setIsUploading] = useState(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -89,10 +96,25 @@ export function BiologicalInfluentDialog({ onParamsChange }: BiologicalInfluentD
   }
 
   const handleRunSimulation = () => {
-    // Pass data to parent component
+    // Pass full form data to any existing consumer
     if (onParamsChange) {
       onParamsChange(formData)
     }
+
+    // NEW: also pass simplified data (BOD, COD, nitrates, turbidity) to parent if requested
+    if (onUpdate) {
+      const bod = parseFloat(formData.BOD5_in_bio_mgL || "0")
+      const cod = parseFloat(formData.COD_in_bio_mgL || "0")
+      const nitrates = parseFloat(formData.NO3_in_mgL || "0")
+      // Turbidity is not in this dialog yet, so we send undefined for now
+      onUpdate({
+        BOD: isNaN(bod) ? undefined : bod,
+        COD: isNaN(cod) ? undefined : cod,
+        nitrates: isNaN(nitrates) ? undefined : nitrates,
+        turbidity: undefined,
+      })
+    }
+
     setOpen(false)
   }
 

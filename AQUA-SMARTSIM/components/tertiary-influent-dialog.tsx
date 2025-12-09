@@ -20,10 +20,10 @@ import { Card } from "@/components/ui/card"
 import { extractPdfData } from "@/lib/api-client"
 
 interface TertiaryInfluentDialogProps {
-  onParamsChange?: (params: any) => void
+  onUpdate?: (params: any) => void
 }
 
-export function TertiaryInfluentDialog({ onParamsChange }: TertiaryInfluentDialogProps) {
+export function TertiaryInfluentDialog({ onUpdate }: TertiaryInfluentDialogProps) {
   const [open, setOpen] = useState(false)
   const [isUploading, setIsUploading] = useState(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -103,8 +103,8 @@ export function TertiaryInfluentDialog({ onParamsChange }: TertiaryInfluentDialo
 
   const handleRunSimulation = () => {
     // Pass data to parent component
-    if (onParamsChange) {
-        onParamsChange(formData)
+    if (onUpdate) {
+      onUpdate(formData)
     }
     setOpen(false)
   }

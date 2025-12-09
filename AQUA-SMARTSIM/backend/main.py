@@ -15,6 +15,7 @@ from pypdf import PdfReader
 from motor.motor_asyncio import AsyncIOMotorClient
 from passlib.context import CryptContext
 from jose import JWTError, jwt
+from urllib.parse import urlparse
 
 # ---------------------------------------------------------
 # CONFIGURATION
@@ -30,22 +31,25 @@ PRIMARY_OPTIMIZE_URL = "https://qua-api-server.onrender.com/primary_optimize"
 SECONDARY_OPTIMIZE_URL = "https://qua-api-server.onrender.com/biological_optimize"
 TERTIARY_OPTIMIZE_URL = "https://qua-api-server.onrender.com/tertiary_optimize"
 
+# External Sensor URL (The link you requested)
+EXTERNAL_SENSOR_URL = "https://api-influent.onrender.com/influent"
+
 # --- MONGODB CLOUD CONFIGURATION ---
-MONGO_URL = os.getenv("MONGO_URL") 
-SECRET_KEY = os.getenv("SECRET_KEY")
+MONGO_URL = "mongodb+srv://sih_waste_water-treatment:N7hXIMLBW2p8mGnV@wastewatertreatment.doh500m.mongodb.net/?appName=Wastewatertreatment"
 DB_NAME = "wastewater_db"
+
+# Security Configuration
+SECRET_KEY = "CHANGE_THIS_TO_A_SUPER_SECRET_STRING"
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 300
 
-app = FastAPI(title="Wastewater Validation API", version="3.6.0")
+app = FastAPI(title="Wastewater Validation API", version="3.7.0")
 
 # Setup MongoDB
 client = None
 db = None
 users_collection = None
 simulations_collection = None
-if not MONGO_URL or not SECRET_KEY:
-    raise EnvironmentError("❌ CRITICAL: Missing MONGO_URL or SECRET_KEY environment variable!")
 
 @app.on_event("startup")
 async def startup_db_client():
@@ -69,6 +73,10 @@ async def shutdown_db_client():
 # Setup Security
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
+origins = [
+    "http://localhost:3000",
+    # "https://your-frontend.onrender.com",
+]
 
 app.add_middleware(
     CORSMiddleware,
@@ -95,6 +103,7 @@ class PrimaryInput(BaseModel):
     Q_in_mld: float = Field(15.0)
     temp_C: float = Field(25.0)
     pH: float = Field(7.2)
+    TDS_in_mgL: float = Field(600.0)
     TSS_in_mgL: float = Field(250.0)
     BOD5_in_mgL: float = Field(180.0)
     COD_in_mgL: float = Field(350.0)
@@ -127,6 +136,20 @@ class PrimaryInput(BaseModel):
     coagulant_dose_mgL: float = Field(40.0)
     polymer_dose_mgL: float = Field(2.0)
     bubble_diameter_um: float = Field(60.0)
+
+    # UI Helper fields
+    turbidity_in_NTU: float = Field(45.0)
+    nitrates_in_mgL: float = Field(12.0)
+    hardness_in_mgL: float = Field(180.0)
+
+class PrimaryInfluentOverride(BaseModel):
+    pH: Optional[float] = None
+    TDS: Optional[float] = None
+    BOD: Optional[float] = None
+    COD: Optional[float] = None
+    turbidity: Optional[float] = None
+    nitrates: Optional[float] = None
+    hardness: Optional[float] = None
 
 class SecondaryInput(BaseModel):
     Q_bio_mld: float = Field(15.0)
@@ -183,15 +206,14 @@ class TertiaryInput(BaseModel):
     contact_time_AOP_min: float = Field(15.0)
 
 class OptimizationRequest(BaseModel):
-    current_config: Dict[str, Any]
+    current_config: Optional[Dict[str, Any]] = None
     mode: str = "balanced"
     n_samples: int = 80
     top_k: int = 3
 
 class ValidationResponse(BaseModel):
     status: str
-    # Changed from Dict[str, Any] to Any to handle Lists or other structures safely
-    data: Optional[Any] = None 
+    data: Optional[Any] = None
     message: str
     db_id: Optional[str] = None
 
@@ -229,7 +251,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)):
             raise credentials_exception
     except JWTError:
         raise credentials_exception
-    
+
     if users_collection is None:
         raise HTTPException(status_code=500, detail="Database not initialized")
     user = await users_collection.find_one({"username": username})
@@ -257,18 +279,18 @@ async def save_to_db(stage: str, inputs: dict, outputs: dict, user_id: str):
 async def call_ml_api(url: str, payload: dict, stage_name: str, user: dict) -> ValidationResponse:
     final_payload = {"request_json": payload}
     print(f"\n[DEBUG] Sending Validation to {url}...")
-    
+
     try:
-        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
-            response = await client.post(url, json=final_payload)
-            
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as http_client:
+            response = await http_client.post(url, json=final_payload)
+
             if response.status_code != 200:
                 print(f"[ERROR] ML API Error: {response.text}")
                 return ValidationResponse(status="error", message=f"ML API Error ({response.status_code})")
-            
+
             result_data = response.json()
             db_id = await save_to_db(stage_name, payload, result_data, str(user["_id"]))
-            
+
             return ValidationResponse(
                 status="success",
                 data=result_data,
@@ -279,28 +301,19 @@ async def call_ml_api(url: str, payload: dict, stage_name: str, user: dict) -> V
         print(f"[EXCEPTION] {e}")
         return ValidationResponse(status="error", message=str(e))
 
-# --- NEW: ML Optimization Caller with Logging ---
 async def call_optimization_api(url: str, payload: dict) -> ValidationResponse:
     final_payload = {"request_json": payload}
     print(f"\n[DEBUG] Optimizing at {url}")
-    # print(f"[DEBUG] Payload sent: {json.dumps(final_payload, indent=2)}") 
-    
+
     try:
-        async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
-            response = await client.post(url, json=final_payload)
-            
+        async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as http_client:
+            response = await http_client.post(url, json=final_payload)
+
             if response.status_code != 200:
                 print(f"[ERROR] Optimization Failed ({response.status_code}): {response.text}")
                 return ValidationResponse(status="error", message=f"Optimization Error ({response.status_code})")
-            
+
             result_data = response.json()
-            
-            # DEBUG: Print keys to ensure 'candidates' exists
-            if isinstance(result_data, dict):
-                print(f"[DEBUG] Success! Response Keys: {list(result_data.keys())}")
-            else:
-                print(f"[DEBUG] Success! Response Type: {type(result_data)}")
-                
             return ValidationResponse(
                 status="success",
                 data=result_data,
@@ -324,11 +337,11 @@ def extract_value_from_text(text: str, patterns: list) -> Optional[float]:
 # API ROUTES
 # ---------------------------------------------------------
 
-@app.get("/api")
+@app.get("/")
 async def root():
-    return {"message": "Wastewater API 3.6.0 (Robust Optimization)"}
+    return {"message": "Wastewater API 3.7.0 (Sensor Integrated)"}
 
-@app.post("/api/register")
+@app.post("/register")
 async def register(user: UserCreate):
     if users_collection is None:
         raise HTTPException(status_code=500, detail="Database connection failed")
@@ -341,7 +354,7 @@ async def register(user: UserCreate):
     await users_collection.insert_one(user_dict)
     return {"message": "User created successfully"}
 
-@app.post("/api/token", response_model=Token)
+@app.post("/token", response_model=Token)
 async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends()):
     if users_collection is None:
         raise HTTPException(status_code=500, detail="Database connection failed")
@@ -365,6 +378,40 @@ async def get_history(limit: int = 20, current_user: dict = Depends(get_current_
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
+@app.get("/api/primary/defaults")
+async def get_primary_defaults():
+    return {"status": "success", "data": PrimaryInput().dict()}
+
+@app.post("/api/primary/auto-generate", response_model=ValidationResponse)
+async def auto_generate_primary(
+    influent: PrimaryInfluentOverride,
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        base_config = PrimaryInput().dict()
+        overrides = {}
+        if influent.pH is not None: overrides["pH"] = influent.pH
+        if influent.TDS is not None: overrides["TDS_in_mgL"] = influent.TDS
+        if influent.BOD is not None: overrides["BOD5_in_mgL"] = influent.BOD
+        if influent.COD is not None: overrides["COD_in_mgL"] = influent.COD
+        if influent.turbidity is not None: overrides["turbidity_in_NTU"] = influent.turbidity
+        if influent.nitrates is not None: overrides["nitrates_in_mgL"] = influent.nitrates
+        if influent.hardness is not None: overrides["hardness_in_mgL"] = influent.hardness
+
+        current_config = {**base_config, **overrides}
+
+        request_payload = {
+            "current_config": current_config,
+            "mode": "balanced",
+            "n_samples": 80,
+            "top_k": 3,
+        }
+        print("[INFO] Auto-generating primary configuration with influent overrides...")
+        return await call_optimization_api(PRIMARY_OPTIMIZE_URL, request_payload)
+    except Exception as e:
+        print(f"[ERROR] Auto-generation failed: {e}")
+        return ValidationResponse(status="error", message=str(e))
+
 @app.post("/api/primary/validate", response_model=ValidationResponse)
 async def validate_primary(input_data: PrimaryInput, current_user: dict = Depends(get_current_user)):
     return await call_ml_api(PRIMARY_MODEL_URL, input_data.dict(), "primary", current_user)
@@ -379,52 +426,34 @@ async def validate_tertiary(input_data: TertiaryInput, current_user: dict = Depe
 
 @app.post("/api/primary/optimize", response_model=ValidationResponse)
 async def optimize_primary(request: OptimizationRequest, current_user: dict = Depends(get_current_user)):
+    if not request.current_config:
+        request.current_config = PrimaryInput().dict()
     return await call_optimization_api(PRIMARY_OPTIMIZE_URL, request.dict())
 
 @app.post("/api/secondary/optimize", response_model=ValidationResponse)
 async def optimize_secondary(request: OptimizationRequest, current_user: dict = Depends(get_current_user)):
     return await call_optimization_api(SECONDARY_OPTIMIZE_URL, request.dict())
 
-# ---------------------------------------------------------
-# MODIFIED TERTIARY OPTIMIZATION ENDPOINT
-# ---------------------------------------------------------
 @app.post("/api/tertiary/optimize", response_model=ValidationResponse)
 async def optimize_tertiary(request: OptimizationRequest, current_user: dict = Depends(get_current_user)):
-    # 1. Get the standard response from the ML Service
     response = await call_optimization_api(TERTIARY_OPTIMIZE_URL, request.dict())
-    
-    # 2. Logic to process Reuse Categories
-    # We only process if the call was successful and data exists
     if response.status == "success" and response.data:
         try:
             if "candidates" in response.data:
                 for candidate in response.data["candidates"]:
                     outputs = candidate.get("outputs", {})
-
-                    # Extract the three reuse scores (Default to -999 if missing)
                     agri_score = outputs.get("meets_agricultural_reuse", -999)
                     ind_score = outputs.get("meets_industrial_reuse", -999)
                     pot_score = outputs.get("meets_potable_reuse", -999)
-
-                    # Map friendly names to their values
                     reuse_scores = {
                         "Agricultural Reuse": agri_score,
                         "Industrial Reuse": ind_score,
                         "Potable Reuse": pot_score
                     }
-
-                    # Find the category with the highest numerical score
-                    # This returns the key (e.g., "Agricultural Reuse")
                     best_reuse_category = max(reuse_scores, key=reuse_scores.get)
-
-                    # Inject this label into the candidate object
-                    # The frontend can now access 'candidate.recommended_reuse_category'
                     candidate["recommended_reuse_category"] = best_reuse_category
-        
         except Exception as e:
-            # If something goes wrong in this logic, we log it but still return the original data
             print(f"[WARNING] Error calculating reuse category: {e}")
-
     return response
 
 @app.post("/api/extract-pdf")
@@ -437,7 +466,7 @@ async def extract_pdf_data(file: UploadFile = File(...)):
         full_text = ""
         for page in reader.pages:
             full_text += page.extract_text() + "\n"
-        
+
         extracted_data = {}
         patterns = {
             "Q_in_mld": [r"flow\s*rate\s*[:=\-]?\s*(\d+\.?\d*)", r"inflow\s*[:=\-]?\s*(\d+\.?\d*)", r"Q\s*[:=\-]?\s*(\d+\.?\d*)"],
@@ -476,11 +505,127 @@ async def extract_pdf_data(file: UploadFile = File(...)):
                     extracted_data["NH4_in_ter_mgL"] = val
                 if key == "NO3_in_mgL":
                     extracted_data["NO3_in_ter_mgL"] = val
-
         return {"status": "success", "extracted_data": extracted_data, "message": "Extracted from PDF"}
     except Exception as e:
         print(f"PDF Error: {e}")
         return {"status": "error", "message": "Failed to parse PDF file."}
+
+# ---------------------------------------------------------
+# UPDATE: SENSOR / INFLUENT PROXY ENDPOINT
+# ---------------------------------------------------------
+
+@app.get("/api/influent")
+async def fetch_influent_from_external(source_url: Optional[str] = None):
+    """
+    Fetches sensor data.
+    If 'source_url' is provided, it uses that (legacy support).
+    Otherwise, it defaults to the hardcoded EXTERNAL_SENSOR_URL.
+    """
+    target_url = source_url if source_url else EXTERNAL_SENSOR_URL
+
+    print(f"[INFO] Fetching influent data from: {target_url}")
+
+    # Basic URL sanity check
+    try:
+        parsed = urlparse(target_url)
+        if parsed.scheme not in ("http", "https"):
+            raise HTTPException(status_code=400, detail="Invalid URL scheme")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid URL")
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as http_client:
+            resp = await http_client.get(target_url)
+
+        if resp.status_code != 200:
+            print(f"[ERROR] External sensor error ({resp.status_code}): {resp.text}")
+            raise HTTPException(
+                status_code=resp.status_code,
+                detail=f"Upstream sensor error ({resp.status_code})",
+            )
+
+        raw_data = resp.json()
+        print(f"[DEBUG] Raw sensor data: {raw_data}")
+
+        # ---------------------------------------------------------
+        # DATA NORMALIZATION (Map External Keys -> Internal Schema)
+        # ---------------------------------------------------------
+        # We try to map keys from the sensor to the 'PrimaryInput' fields.
+        # This allows the frontend to simply spread the result into the form.
+        normalized = {}
+
+        # 1. pH
+        normalized["pH"] = raw_data.get("ph") or raw_data.get("pH") or raw_data.get("PH")
+
+        # 2. BOD
+        bod_val = (
+            raw_data.get("bod") or raw_data.get("BOD") or
+            raw_data.get("bod5") or raw_data.get("BOD5")
+        )
+        if bod_val is not None:
+            normalized["BOD5_in_mgL"] = bod_val
+            normalized["bod"] = bod_val # Keep simple key for UI display if needed
+
+        # 3. COD
+        cod_val = raw_data.get("cod") or raw_data.get("COD")
+        if cod_val is not None:
+            normalized["COD_in_mgL"] = cod_val
+            normalized["cod"] = cod_val
+
+        # 4. TDS
+        tds_val = raw_data.get("tds") or raw_data.get("TDS")
+        if tds_val is not None:
+            normalized["TDS_in_mgL"] = tds_val
+            normalized["tds"] = tds_val
+
+        # 5. TSS
+        tss_val = raw_data.get("tss") or raw_data.get("TSS")
+        if tss_val is not None:
+            normalized["TSS_in_mgL"] = tss_val
+            normalized["tss"] = tss_val
+
+        # 6. Flow Rate (Q)
+        flow_val = (
+            raw_data.get("flowRate") or raw_data.get("flow_rate") or
+            raw_data.get("flow") or raw_data.get("Q") or raw_data.get("q")
+        )
+        if flow_val is not None:
+            normalized["Q_in_mld"] = flow_val
+            normalized["flowRate"] = flow_val
+
+        # 7. Turbidity
+        turb_val = raw_data.get("turbidity") or raw_data.get("Turbidity")
+        if turb_val is not None:
+            normalized["turbidity_in_NTU"] = turb_val
+            normalized["turbidity"] = turb_val
+
+        # 8. Hardness
+        hard_val = raw_data.get("hardness") or raw_data.get("Hardness")
+        if hard_val is not None:
+            normalized["hardness_in_mgL"] = hard_val
+            normalized["hardness"] = hard_val
+
+        # 9. Nitrates / TN
+        nitrate_val = (
+            raw_data.get("nitrates") or raw_data.get("Nitrates") or
+            raw_data.get("tn") or raw_data.get("TN")
+        )
+        if nitrate_val is not None:
+            normalized["nitrates_in_mgL"] = nitrate_val
+            normalized["nitrates"] = nitrate_val
+
+        # Merge normalized fields ON TOP of the raw data.
+        # This ensures we have specific internal keys (e.g. "TDS_in_mgL")
+        # AND original keys (e.g. "tds") available for the frontend.
+        result = {**raw_data, **normalized}
+
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[EXCEPTION] Failed to fetch influent from external source: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to fetch influent data: {e}")
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

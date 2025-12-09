@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
@@ -39,6 +39,11 @@ export function ProcessSimulator({
   const [simulationResults, setSimulationResults] = useState<any>(null)
   const { user } = useAuth()
 
+  // 🔁 Sync internal state whenever parent updates `parameters` prop
+  useEffect(() => {
+    setParameters(initialParameters)
+  }, [initialParameters])
+
   const handleParameterChange = (index: number, newValue: number) => {
     const updated = [...parameters]
     updated[index].value = newValue
@@ -70,7 +75,7 @@ export function ProcessSimulator({
       })
 
       await saveSimulationData({
-        userId: user.uid,
+        userId: user.username,
         stage,
         processType,
         parameters: parameterValues,
@@ -130,7 +135,12 @@ export function ProcessSimulator({
         </div>
 
         <div className="mt-8 flex gap-3">
-          <Button variant="outline" className="border-border bg-transparent" onClick={handleReset} disabled={isRunning}>
+          <Button
+            variant="outline"
+            className="border-border bg-transparent"
+            onClick={handleReset}
+            disabled={isRunning}
+          >
             Reset Parameters
           </Button>
         </div>
@@ -140,7 +150,9 @@ export function ProcessSimulator({
         <Card className="glass-effect p-6 border-border/50 border-accent/30 bg-accent/5">
           <div className="flex items-center gap-3">
             <div className="w-2 h-2 rounded-full bg-accent animate-pulse" />
-            <span className="text-sm text-accent font-medium">Simulation running... Real-time processing</span>
+            <span className="text-sm text-accent font-medium">
+              Simulation running... Real-time processing
+            </span>
           </div>
         </Card>
       )}
@@ -151,22 +163,32 @@ export function ProcessSimulator({
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
               <p className="text-xs text-muted-foreground mb-1">Efficiency</p>
-              <p className="text-lg font-bold text-green-500">{simulationResults.efficiency.toFixed(1)}%</p>
+              <p className="text-lg font-bold text-green-500">
+                {simulationResults.efficiency.toFixed(1)}%
+              </p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground mb-1">Removal Rate</p>
-              <p className="text-lg font-bold text-green-500">{simulationResults.removalRate.toFixed(1)}%</p>
+              <p className="text-lg font-bold text-green-500">
+                {simulationResults.removalRate.toFixed(1)}%
+              </p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground mb-1">Flow Rate</p>
-              <p className="text-lg font-bold text-green-500">{simulationResults.flowRate.toFixed(1)} m³/h</p>
+              <p className="text-lg font-bold text-green-500">
+                {simulationResults.flowRate.toFixed(1)} m³/h
+              </p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground mb-1">Energy Used</p>
-              <p className="text-lg font-bold text-green-500">{simulationResults.energyConsumption.toFixed(1)} kW</p>
+              <p className="text-lg font-bold text-green-500">
+                {simulationResults.energyConsumption.toFixed(1)} kW
+              </p>
             </div>
           </div>
-          <p className="text-xs text-muted-foreground mt-4">Last run: {simulationResults.timestamp}</p>
+          <p className="text-xs text-muted-foreground mt-4">
+            Last run: {simulationResults.timestamp}
+          </p>
         </Card>
       )}
     </div>

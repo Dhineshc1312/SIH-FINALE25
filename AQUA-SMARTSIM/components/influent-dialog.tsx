@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Upload, Droplet, Loader2, FileText, Check } from "lucide-react"
 import {
   Dialog,
@@ -20,28 +20,73 @@ import { Card } from "@/components/ui/card"
 import { extractPdfData } from "@/lib/api-client"
 
 interface InfluentDialogProps {
+  // old prop (kept for backward compatibility)
   onParamsChange?: (params: any) => void
+  // new prop that your parent is using
+  onUpdate?: (newData: any) => void
+  // NEW: initial values coming from parent (inputWaterQuality / sensor)
+  initialValues?: any
 }
 
-export function InfluentDialog({ onParamsChange }: InfluentDialogProps) {
+export function InfluentDialog({ onParamsChange, onUpdate, initialValues }: InfluentDialogProps) {
   const [open, setOpen] = useState(false)
   const [isUploading, setIsUploading] = useState(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   
-  // Internal form state with default values
-  const [formData, setFormData] = useState({
-    temp_C: "20",
-    pH: "7.2",
-    TSS_in_mgL: "250",
-    BOD5_in_mgL: "200",
-    COD_in_mgL: "400",
+  // Internal form state with default values,
+  // seeded with incoming initialValues (if provided)
+  const [formData, setFormData] = useState(() => ({
+    temp_C: initialValues?.temp_C !== undefined ? String(initialValues.temp_C) : "20",
+    pH: initialValues?.pH !== undefined ? String(initialValues.pH) : "7.2",
+    TSS_in_mgL:
+      initialValues?.TSS_in_mgL !== undefined
+        ? String(initialValues.TSS_in_mgL)
+        : initialValues?.TSS !== undefined
+        ? String(initialValues.TSS)
+        : "250",
+    BOD5_in_mgL: initialValues?.BOD !== undefined ? String(initialValues.BOD) : "200",
+    COD_in_mgL: initialValues?.COD !== undefined ? String(initialValues.COD) : "400",
     oil_grease_in_mgL: "30",
-    Q_in_mld: "50", // Added Flow Rate
-    turbidity: "15",
-    nitrates: "25",
-    hardness: "180",
-    tds: "600"
-  })
+    Q_in_mld: initialValues?.Q_in_mld !== undefined ? String(initialValues.Q_in_mld) : "50", // Flow rate (m³/h)
+    turbidity: initialValues?.turbidity !== undefined ? String(initialValues.turbidity) : "15",
+    nitrates: initialValues?.nitrates !== undefined ? String(initialValues.nitrates) : "25",
+    hardness: initialValues?.hardness !== undefined ? String(initialValues.hardness) : "180",
+    tds: initialValues?.TDS !== undefined ? String(initialValues.TDS) : "600",
+  }))
+
+  // 🔄 Whenever parent updates initialValues (e.g. after sensor fetch),
+  // sync those values into the dialog form.
+  useEffect(() => {
+    if (!initialValues) return
+
+    setFormData((prev) => ({
+      ...prev,
+      temp_C:
+        initialValues.temp_C !== undefined ? String(initialValues.temp_C) : prev.temp_C,
+      pH:
+        initialValues.pH !== undefined ? String(initialValues.pH) : prev.pH,
+      BOD5_in_mgL:
+        initialValues.BOD !== undefined ? String(initialValues.BOD) : prev.BOD5_in_mgL,
+      COD_in_mgL:
+        initialValues.COD !== undefined ? String(initialValues.COD) : prev.COD_in_mgL,
+      turbidity:
+        initialValues.turbidity !== undefined ? String(initialValues.turbidity) : prev.turbidity,
+      nitrates:
+        initialValues.nitrates !== undefined ? String(initialValues.nitrates) : prev.nitrates,
+      hardness:
+        initialValues.hardness !== undefined ? String(initialValues.hardness) : prev.hardness,
+      tds:
+        initialValues.TDS !== undefined ? String(initialValues.TDS) : prev.tds,
+      Q_in_mld:
+        initialValues.Q_in_mld !== undefined ? String(initialValues.Q_in_mld) : prev.Q_in_mld,
+      TSS_in_mgL:
+        initialValues.TSS_in_mgL !== undefined
+          ? String(initialValues.TSS_in_mgL)
+          : initialValues.TSS !== undefined
+          ? String(initialValues.TSS)
+          : prev.TSS_in_mgL,
+    }))
+  }, [initialValues])
 
   const handleInputChange = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
@@ -64,7 +109,6 @@ export function InfluentDialog({ onParamsChange }: InfluentDialogProps) {
         const data = result.extracted_data
         
         // Map backend keys to form state
-        // Note: We check if the extracted data exists before overwriting
         const newState = {
           ...formData,
           temp_C: data.temp_C ? String(data.temp_C) : formData.temp_C,
@@ -75,13 +119,15 @@ export function InfluentDialog({ onParamsChange }: InfluentDialogProps) {
           Q_in_mld: data.Q_in_mld ? String(data.Q_in_mld) : formData.Q_in_mld,
           oil_grease_in_mgL: data.oil_grease_in_mgL ? String(data.oil_grease_in_mgL) : formData.oil_grease_in_mgL,
           turbidity: data.turbidity_in_NTU ? String(data.turbidity_in_NTU) : formData.turbidity,
-          // Add additional mappings if your backend extracts them (e.g. nitrates)
+          // add nitrates/hardness if extracted
         }
         
         setFormData(newState)
         alert(`Successfully extracted data from ${selectedFile.name}`)
       } else {
-         alert("Could not extract meaningful data from the PDF. Please ensure it follows a standard lab report format.")
+        alert(
+          "Could not extract meaningful data from the PDF. Please ensure it follows a standard lab report format."
+        )
       }
     } catch (error) {
       console.error("Upload failed", error)
@@ -92,8 +138,24 @@ export function InfluentDialog({ onParamsChange }: InfluentDialogProps) {
   }
 
   const handleSaveChanges = () => {
-    // Send data back to parent component (PrimaryTreatmentPage)
-    if (onParamsChange) {
+    // Normalized object for the parent (matches inputWaterQuality shape)
+    const normalizedForUpdate = {
+      pH: Number(formData.pH),
+      BOD: Number(formData.BOD5_in_mgL),
+      COD: Number(formData.COD_in_mgL),
+      TDS: Number(formData.tds),
+      nitrates: Number(formData.nitrates),
+      hardness: Number(formData.hardness),
+      turbidity: Number(formData.turbidity),
+      Q_in_mld: Number(formData.Q_in_mld),
+      temp_C: Number(formData.temp_C),
+      TSS_in_mgL: Number(formData.TSS_in_mgL),
+    }
+
+    // Prefer the new onUpdate callback if provided, else fall back to onParamsChange
+    if (onUpdate) {
+      onUpdate(normalizedForUpdate)
+    } else if (onParamsChange) {
       onParamsChange(formData)
     }
     setOpen(false)
@@ -125,16 +187,16 @@ export function InfluentDialog({ onParamsChange }: InfluentDialogProps) {
             </Label>
             <div className="flex items-center gap-3">
               <div className="relative flex-1">
-                <Input 
-                  type="file" 
-                  accept=".pdf" 
+                <Input
+                  type="file"
+                  accept=".pdf"
                   onChange={handleFileSelect}
                   className="pr-10 cursor-pointer file:cursor-pointer"
                 />
                 <FileText className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
               </div>
-              <Button 
-                onClick={handleExtract} 
+              <Button
+                onClick={handleExtract}
                 disabled={!selectedFile || isUploading}
                 className="bg-accent hover:bg-accent/90 text-white min-w-[140px]"
               >
@@ -159,10 +221,10 @@ export function InfluentDialog({ onParamsChange }: InfluentDialogProps) {
             <div className="space-y-2">
               <Label>Flow Rate (m³/h)</Label>
               <Input
-                type="number"
-                value={formData.Q_in_mld}
-                onChange={(e) => handleInputChange("Q_in_mld", e.target.value)}
-              />
+      type="number"
+      value={formData.Q_in_mld}
+      onChange={(e) => handleInputChange("Q_in_mld", e.target.value)}
+    />
             </div>
             <div className="space-y-2">
               <Label>Temperature (°C)</Label>
@@ -175,7 +237,8 @@ export function InfluentDialog({ onParamsChange }: InfluentDialogProps) {
             <div className="space-y-2">
               <Label>pH Level</Label>
               <Input
-                type="number" step="0.1"
+                type="number"
+                step="0.1"
                 value={formData.pH}
                 onChange={(e) => handleInputChange("pH", e.target.value)}
               />
@@ -205,14 +268,14 @@ export function InfluentDialog({ onParamsChange }: InfluentDialogProps) {
               />
             </div>
             <div className="space-y-2">
-              <Label>Oil & Grease (mg/L)</Label>
+              <Label>Oil &amp; Grease (mg/L)</Label>
               <Input
                 type="number"
                 value={formData.oil_grease_in_mgL}
                 onChange={(e) => handleInputChange("oil_grease_in_mgL", e.target.value)}
               />
             </div>
-             <div className="space-y-2">
+            <div className="space-y-2">
               <Label>Turbidity (NTU)</Label>
               <Input
                 type="number"
