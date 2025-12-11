@@ -19,7 +19,7 @@ export async function loginUser(credentials: any) {
   formData.append("password", credentials.password);
 
   try {
-    const response = await fetch(`${API_BASE_URL}/token`, {
+    const response = await fetch(`${API_BASE_URL}/api/token`, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -41,7 +41,7 @@ export async function loginUser(credentials: any) {
 
 export async function registerUser(userData: any) {
   try {
-    const response = await fetch(`${API_BASE_URL}/register`, {
+    const response = await fetch(`${API_BASE_URL}/api/register`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
