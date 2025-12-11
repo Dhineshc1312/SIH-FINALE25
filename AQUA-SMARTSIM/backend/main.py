@@ -70,10 +70,7 @@ async def shutdown_db_client():
 # Setup Security
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
-origins = [
-    "*",
-    # "https://your-frontend.onrender.com",
-]
+origins = ["*"]
 
 app.add_middleware(
     CORSMiddleware,
@@ -334,7 +331,7 @@ def extract_value_from_text(text: str, patterns: list) -> Optional[float]:
 # API ROUTES
 # ---------------------------------------------------------
 
-@app.get("/")
+@app.get("/api")
 async def root():
     return {"message": "Wastewater API 3.7.0 (Sensor Integrated)"}
 
