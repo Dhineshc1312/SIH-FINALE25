@@ -39,7 +39,7 @@ MONGO_URL = os.getenv("MONGO_URL")
 SECRET_KEY = os.getenv("SECRET_KEY")
 DB_NAME = "wastewater_db"
 ACCESS_TOKEN_EXPIRE_MINUTES = 300
-
+ALGORITHM = "HS256"
 app = FastAPI(title="Wastewater Validation API", version="3.7.0")
 
 # Setup MongoDB
