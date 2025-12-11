@@ -1,6 +1,6 @@
 // lib/api-client.ts
 
-const API_BASE_URL = "http://localhost:8000"; // Ensure your backend is running here
+const API_BASE_URL = "*"; // Ensure your backend is running here
 
 // Helper to get the token safely from client-side storage
 function getAuthToken(): string | null {
