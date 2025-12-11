@@ -71,7 +71,7 @@ async def shutdown_db_client():
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 origins = [
-    "http://localhost:3000",
+    "*",
     # "https://your-frontend.onrender.com",
 ]
 
