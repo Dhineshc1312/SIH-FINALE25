@@ -338,7 +338,7 @@ def extract_value_from_text(text: str, patterns: list) -> Optional[float]:
 async def root():
     return {"message": "Wastewater API 3.7.0 (Sensor Integrated)"}
 
-@app.post("/register")
+@app.post("/api/register")
 async def register(user: UserCreate):
     if users_collection is None:
         raise HTTPException(status_code=500, detail="Database connection failed")
@@ -351,7 +351,7 @@ async def register(user: UserCreate):
     await users_collection.insert_one(user_dict)
     return {"message": "User created successfully"}
 
-@app.post("/token", response_model=Token)
+@app.post("/api/token", response_model=Token)
 async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends()):
     if users_collection is None:
         raise HTTPException(status_code=500, detail="Database connection failed")
