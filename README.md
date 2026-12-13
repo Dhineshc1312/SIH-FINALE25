@@ -1,4 +1,4 @@
-﻿# SIH-FINALE25
+﻿
 # Aqua Smart Sim Platform (SIH_AQUA)
 
 ## Overview
